@@ -156,7 +156,7 @@ def ocr_row_task(args):
               "只输出 20 个 token，用 | 分隔，必须正好 20 个，不要解释、不要编号。")
     data_url, _ = vision._prepare_image(strip_jpg)
     tokens = None; err = ""
-    for model in ("glm-4.1v-thinking-flash", "glm-4v-flash"):
+    for model in ("glm-4v-flash", "glm-4.1v-thinking-flash"):
         for attempt in range(2):
             try:
                 raw, meta = vision._chat(model, prompt, data_url, max_tokens=3200, timeout=120)
