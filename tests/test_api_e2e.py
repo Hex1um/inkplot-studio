@@ -38,7 +38,7 @@ def main() -> None:
     try:
         with TestClient(app) as c:
             print("[1] 元信息与演示数据")
-            r = c.get("/api/meta"); expect(r.status_code == 200 and r.json()["app"].startswith("墨轨"), "meta 可读")
+            r = c.get("/api/meta"); expect(r.status_code == 200 and r.json()["app"].startswith("拓竹写字机"), "meta 可读")
             ov = c.get("/api/overview").json(); expect(ov["counts"]["profiles"] >= 1 and ov["counts"]["samples"] >= 6, "演示档案已自动写入")
             expect(c.get("/", ).headers.get("cache-control", "").startswith("no-store"), "HTML 带 no-store 防缓存头")
 

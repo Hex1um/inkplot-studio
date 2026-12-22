@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import re
 import shutil
 from pathlib import Path
 
@@ -32,56 +33,83 @@ ROOT = Path(__file__).resolve().parent.parent
 SIZE = 128
 
 
-def pick_content_font(explicit: str | None) -> str:
-    cands = [explicit] if explicit else []
-    cands += [str(ROOT / "assets" / "fonts" / "zhimangxing.ttf"), r"C:\Windows\Fonts\simsun.ttc", r"C:\Windows\Fonts\msyh.ttc"]
+MATH_FONTS = [r"C://Windows//Fonts//cambria.ttc", r"C://Windows//Fonts//seguisym.ttf", r"C://Windows//Fonts//arial.ttf", r"C://Windows//Fonts//simsun.ttc"]
+CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
+
+
+def pick_content_font(explicit: str | None, ch: str = "字") -> str:
+    """内容图使用印刷体：汉字用宋体；英文/数字/希腊字母/数学符号优先 Cambria / Segoe UI Symbol / Arial。
+    （FontDiffuser 预训练时内容条件就是印刷体字形，之前误用志莽行书已改回。）"""
+    if explicit:
+        return explicit
+    if CJK_RE.match(ch):
+        cands = [r"C://Windows//Fonts//simsun.ttc", r"C://Windows//Fonts//msyh.ttc"]
+    else:
+        cands = MATH_FONTS
+    cands = cands + [str(ROOT / "assets" / "fonts" / "zhimangxing.ttf")]
     for c in cands:
-        if c and Path(c).exists():
-            return c
-    raise SystemExit("找不到内容字形渲染字体，请用 --font 指定 TTF/TTC")
+        if not c or not Path(c).exists():
+            continue
+        try:
+            f = ImageFont.truetype(c, 96)
+            bb = f.getbbox(ch)
+            if bb and bb[2] > bb[0] and bb[3] > bb[1]:
+                return c
+        except Exception:  # noqa: BLE001
+            continue
+    return cands[0]
 
 
-def render_content(ch: str, font_path: str) -> Image.Image | None:
+def render_content(ch: str, font_path: str | None = None) -> Image.Image | None:
+    fp = pick_content_font(font_path, ch)
     im = Image.new("RGB", (SIZE, SIZE), "white")
     d = ImageDraw.Draw(im)
     try:
-        font = ImageFont.truetype(font_path, 96)
+        font = ImageFont.truetype(fp, 96 if CJK_RE.match(ch) else 104)
     except Exception:
         return None
     bb = font.getbbox(ch)
     if not bb or bb[2] <= bb[0] or bb[3] <= bb[1]:
         return None
     w, h = bb[2] - bb[0], bb[3] - bb[1]
+    # 非汉字宽/高超过画布时等比缩小
+    if max(w, h) > 96:
+        scale = 92.0 / max(w, h)
+        font = ImageFont.truetype(fp, max(8, int((96 if CJK_RE.match(ch) else 104) * scale)))
+        bb = font.getbbox(ch); w, h = bb[2] - bb[0], bb[3] - bb[1]
     d.text(((SIZE - w) / 2 - bb[0], (SIZE - h) / 2 - bb[1]), ch, font=font, fill=(0, 0, 0))
     return im
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--pairs", default=str(ROOT / "data" / "char_pairs"))
+    ap.add_argument("--pairs", nargs="+", default=[str(ROOT / "data" / "char_pairs")], help="可给多个成对数据目录（各含 metadata.jsonl + images/）")
     ap.add_argument("--out", default=str(ROOT / "data" / "fontdiffuser_dataset"))
     ap.add_argument("--style", default="writer0", help="FontDiffuser TargetImage 下的风格目录名（单写作者）")
-    ap.add_argument("--font", default="", help="内容字形字体；默认优先 assets/fonts/zhimangxing.ttf")
+    ap.add_argument("--font", default="", help="内容字形字体；默认优先 C:/Windows/Fonts/simsun.ttc（印刷体）")
     ap.add_argument("--test-ratio", type=float, default=0.1, help="按字符切分的验证比例")
     ap.add_argument("--seed", type=int, default=20261222)
     args = ap.parse_args()
 
-    pairs = Path(args.pairs)
-    meta_path = pairs / "metadata.jsonl"
-    if not meta_path.exists():
-        raise SystemExit(f"{meta_path} 不存在；请先运行 scripts/build_char_dataset.py")
-    items = [json.loads(l) for l in meta_path.read_text(encoding="utf-8").splitlines() if l.strip()]
-    # 去重 id
-    seen = set(); uniq = []
-    for it in items:
-        if it["id"] in seen:
-            continue
-        seen.add(it["id"]); uniq.append(it)
-    items = uniq
+    pair_dirs = [Path(x) for x in args.pairs]
+    items = []
+    for pd in pair_dirs:
+        meta_path = pd / "metadata.jsonl"
+        if not meta_path.exists():
+            raise SystemExit(f"{meta_path} 不存在；请先准备成对数据目录")
+        for l in meta_path.read_text(encoding="utf-8").splitlines():
+            if not l.strip():
+                continue
+            it = json.loads(l)
+            it["_root"] = str(pd)
+            it["_src_image"] = it.get("image", "")
+            # id 前缀避免多目录冲突
+            it["id"] = f"{pd.name[:1]}_{it['id']}" if len(pair_dirs) > 1 else it["id"]
+            items.append(it)
     if len(items) < 2:
         raise SystemExit("样本不足（至少需要 2 对）")
     style = args.style.strip() or "writer0"
-    font_path = pick_content_font(args.font or None)
+    font_path = args.font or "auto"
 
     # 按字符切分 train/test
     chars = sorted({it["char"] for it in items})
@@ -105,10 +133,10 @@ def main() -> None:
         cdir = out / split / "ContentImage"; tdir = out / split / "TargetImage" / style
         cdir.mkdir(parents=True, exist_ok=True); tdir.mkdir(parents=True, exist_ok=True)
         for it in split_items:
-            src = pairs / it["image"]
+            src = Path(it.get("_root", "")) / it.get("_src_image", it["image"])
             if not src.exists():
                 written["skipped"] += 1; continue
-            cimg = render_content(it["char"], font_path)
+            cimg = render_content(it["char"], args.font or None)
             if cimg is None:
                 written["skipped"] += 1; continue
             key = f"c{it['id']}"  # 每个样本出现一个独立内容键
@@ -153,7 +181,7 @@ accelerate launch train.py \\
 ''', encoding="utf-8")
     sh.chmod(0o755)
     info = {
-        "source": str(pairs), "out": str(out), "style": style, "content_font": font_path,
+        "source": [str(x) for x in pair_dirs], "out": str(out), "style": style, "content_font": font_path,
         "total_pairs": len(items), "unique_chars": len(chars), "test_chars": sorted(test_chars),
         "train_pairs": written["train"], "test_pairs": written["test"], "skipped": written["skipped"],
         "layout": {

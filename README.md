@@ -1,150 +1,179 @@
-# 墨轨 InkPlot Studio · 拓竹笔迹打字机上位机
+# 拓竹写字机（InkPlot Studio）
 
-仓库：<https://github.com/Hex1um/inkplot-studio> · `git clone https://github.com/Hex1um/inkplot-studio.git`
+把拓竹 3D 打印机改成手写打字机：输入文本 → 生成个人笔迹 → 矢量化 → 相机对准 → 拓竹 G-code / `.gcode.3mf`。
 
-> 把一个人的字，写回纸上。  
-> 本地 Web 上位机：笔迹样本采集 → 风格建模 → 手写稿打样 → 单线矢量刀路 → 相机纸张对准 → 拓竹 G-code / `.gcode.3mf`。
+仓库：<https://github.com/Hex1um/inkplot-studio> · 版本 `0.1.0` · Python 3.13 + FastAPI + 原生前端（零构建）
 
-版本：**v0.1.0**（2026-12-21）· Python 3.13 + FastAPI + 原生前端（零构建）· 只监听 `127.0.0.1:8765`
+## 架构图（本机操作与外部连接）
 
-## 快速开始
+```mermaid
+flowchart TB
+    subgraph LOCAL["本机 Windows · 127.0.0.1:8765"]
+        UI["浏览器 SPA<br/>创作台 / 样本 / 矢量 / 相机 / 上机"]
+        API["FastAPI app.py<br/>no-store 响应头"]
+        DB[("SQLite<br/>data/inkplot.db")]
+        SVC["core/services.py<br/>样本·生成·矢量·刀路"]
+        MEL["core/style_engine.py<br/>风格分析 / 底纸合成"]
+        VEC["core/vectorize.py<br/>骨架中线 / 轮廓 / SVG"]
+        CAM["core/camera.py<br/>单应矩阵 / 纸张检测"]
+        GC["core/gcode.py<br/>坐标变换 / G-code / 3MF"]
+        PRS["core/pressure.py<br/>落笔深浅 红→紫"]
+        GEN["runtime/passage_writer.py<br/>整段手写生成"]
+    end
+
+    subgraph MODELS["本机模型与训练"]
+        FD["FontDiffuser 单风格微调<br/>research/FontDiffuser/outputs/inkplot_fd_v1"]
+        DATA["训练数据<br/>data/char_pairs_clean → data/fontdiffuser_dataset"]
+        OCR["YOLO26-Text + PaddleOCR<br/>scripts/ocr_yolo_paddle.py"]
+    end
+
+    subgraph EXT["外部连接"]
+        GLM["智谱 GLM API<br/>https://open.bigmodel.cn/api/paas/v4"]
+        GPU["本机 GPU · CUDA<br/>RTX 5070 Laptop 8 GB"]
+        SD["microSD 卡 / 3MF 文件<br/>拓竹打印机本地执行"]
+        CAMHW["USB / IP 摄像头<br/>cv2.VideoCapture"]
+    end
+
+    UI <-->|"HTTP 127.0.0.1:8765"| API
+    API <--> DB
+    API --> SVC
+    SVC --> MEL
+    SVC --> VEC
+    SVC --> CAM
+    SVC --> GC
+    SVC --> PRS
+    SVC --> GEN
+
+    SVC -.->|"HTTPS 上传样本图<br/>GLM-4V-Flash 转写"| GLM
+    OCR --> DATA
+    GEN -->|"加载权重 · CUDA 推理"| FD
+    FD --> GPU
+    DATA -->|"python train.py --init_ckpt_dir ckpt"| FD
+    GEN -->|"压力色 PNG / SVG / ink.png"| VEC
+
+    CAM <-->|"取帧"| CAMHW
+    VEC -->|"笔迹路径 mm"| GC
+    GC -->|"plate_1.gcode + MD5"| SD
+    SD -->|"拓竹屏幕运行 · 冷机笔绘"| PRN["拓竹打印机热床"]
+    CAM -->|"纸张四角 / 笔尖偏移"| GC
+```
+
+| 连接 | 端点 / 路径 | 用途 | 必需 |
+|---|---|---|---|
+| 浏览器 ↔ 后端 | `http://127.0.0.1:8765` | 全部页面操作；只监听本机回环 | 是 |
+| 后端 ↔ 数据库 | `data/inkplot.db` | 档案/样本/模型/作品/矢量/刀路/任务 | 是 |
+| 后端 ↔ 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4`（`.env` 的 `ZHIPU_API_KEY`） | 样本自动转写；`glm-4v-flash` 主用，失败降级 `glm-4.1v-thinking-flash` | 仅自动识图 |
+| 训练/生成 ↔ FontDiffuser | `research/FontDiffuser/` + `ckpt/` 或 `outputs/inkplot_fd_v1/global_step_*` | Phase 1 单风格微调与推理（仅非商业研究；代码/权重不入库） | 模型生成 |
+| 训练/生成 ↔ GPU | 本机 CUDA（8 GB 可跑，batch 4 + fp16） | 训练约 3.3 step/s；推理约 1.3 s/字 | 模型生成 |
+| 入库 ↔ YOLO26-Text / PaddleOCR | `data/ocr_models/yolo26m-text.pt`；本机 `PP-OCRv6_medium_rec` | 文字框检测 + 识别 | 新数据入库 |
+| 打印机 | 导出 `.gcode.3mf` 或 `.gcode` → microSD / 3MF 导入 | 冷机笔绘；**3MF 导入后不要重新切片** | 上机 |
+| 摄像头 | `cv2.VideoCapture` 设备号 / IP；无硬件时用合成相机 | 纸张四角检测、笔尖偏移标定、刀路投影 | 真实对准 |
+
+## 本机操作速查
 
 ```bash
 pip install -r requirements.txt
-python app.py
-# 打开 http://127.0.0.1:8765
+cp .env.example .env            # 填 ZHIPU_API_KEY
+python app.py                   # http://127.0.0.1:8765
 ```
 
-首次启动会自动建库并写入一个演示档案「示例写作者」（6 张合成样本 + 风格模型 + 示例作品/矢量稿）；再次启动不会重复写入。
+| 操作 | 命令 |
+|---|---|
+| 稿纸字表切字（已知标签顺序） | `python scripts/extract_worksheet_grid.py --image data/sheet_inputs/raw/p1.jpg --rows 6 --cols 20 --out data/char_pairs_sheet` |
+| YOLO26-Text + PaddleOCR 入库 | `python scripts/ocr_yolo_paddle.py --images <照片...> --out data/ocr_pairs --min-score 0.86` |
+| 严格质检（丢弃裁错/看不清/带格线） | `python scripts/curate_pairs.py --src data/char_pairs_sheet --out data/char_pairs_clean` |
+| 构建 FontDiffuser 数据集 | `python scripts/build_fontdiffuser_dataset.py --pairs data/char_pairs_clean --out data/fontdiffuser_dataset --style writer0` |
+| Phase 1 单风格微调 | 在 `research/FontDiffuser/` 运行 `python train.py --data_root <数据集> --init_ckpt_dir ckpt --output_dir outputs/inkplot_fd_v1 --train_batch_size 4 --max_train_steps 12000 --ckpt_interval 500 --learning_rate 1e-5 --lr_scheduler constant --lr_warmup_steps 200 --mixed_precision fp16 ...`（完整参数见 `runtime/fontdiffuser_phase1/`） |
+| 测试集抽查 | `python scripts/eval_fontdiffuser.py --ckpt <绝对路径>/global_step_3000 --style data/char_pairs_clean/images/g0101.png --out data/fd_eval_3000` |
+| 写一段文段（红→紫压力色） | `python runtime/passage_writer.py --ckpt <绝对路径>/global_step_3000 --style data/char_pairs_clean/images/g0101.png --variants 3 --font-mm 7.0 --paper-w 200 --paper-h 128 --text "..." --out data/passage_demo` |
+| 生成英文/数学采集表 | `python scripts/make_math_sheet.py` → `data/training_material/english_math_sheet.png` |
 
-`.env` 从 `.env.example` 复制，至少需要智谱 Key 才能使用自动识图：
+## 落笔深浅（红→紫）与真实笔宽
 
-```
-ZHIPU_API_KEY=...
-GLM_VISION_MODEL=glm-4v-flash
-GLM_VISION_FALLBACKS=glm-4.1v-thinking-flash
-GLM_API_BASE=https://open.bigmodel.cn/api/paas/v4
-```
+墨迹 alpha 为 $a(x,y)\in[0,1]$，二值化后做欧氏距离变换得到局部笔画半径 $D(x,y)$，按墨迹内分位数归一化为落笔压力：
 
-`.env` 已被 `.gitignore` 忽略；密钥只在后端读取，不回传前端、不写日志、不进 G-code。
+$$
+P(x,y)=\operatorname{clip}\!\left(\frac{D(x,y)-q_{12}}{q_{92}-q_{12}},\,0,\,1\right),\qquad q_k=\operatorname{percentile}\{D(x,y)\mid a>0.45\}_k
+$$
 
-## 功能地图
+颜色随压力从红到紫线性插值（分段）：
 
-| 页面 | 做什么 | 关键实现 |
+$$
+\mathbf{c}(P)=(1-P)\,\mathbf{c}_{\text{red}}+P\,\mathbf{c}_{\text{purple}},\qquad
+\mathbf{c}_{\text{red}}=\#\mathrm{E53935},\;\mathbf{c}_{\text{purple}}=\#\mathrm{4A148C}
+$$
+
+- 字迹宽窄直接取墨迹 alpha，不做等宽描边；SVG 用轮廓填充 $\Rightarrow$ 线宽 = 真实笔迹粗细；
+- PNG：纸色底按 $a$ 与 $\mathbf{c}(P)$ 合成；同时导出 `ink.png`（白底黑字，供矢量化/G-code）、`pressure_map.png`、`passage_pressure.svg`、`result.json`。
+
+## 防重复：同一个字多次出现时形态不同
+
+字 $c$ 的第 $k$ 次出现取变体序号 $v=k\bmod K$（默认 $K=3$），扩散种子：
+
+$$
+s_{c,v}=s_0+\bigl(\operatorname{ord}(c)\bmod 9973\bigr)+7919\,v
+$$
+
+重复出现（$k>0$）时额外叠加逐次独立抖动：旋转 $\theta\sim\mathcal N(0,3.6^\circ)$、错切 $\gamma\sim\mathcal N(0,0.07)$、缩放 $\sigma\sim\mathcal N(0,0.065)$、基线起伏 $\sim\mathcal N(0,0.012\,\text{em})$。英文/公式回退字形同样叠加随机旋转，避免整段出现复制粘贴感。
+
+## 页面与模块
+
+| 页面 | 功能 | 代码 |
 |---|---|---|
-| **总览** | 流水线 6 阶段、统计、运行状态、最近作品/任务 | `/api/overview` |
-| **笔迹样本** | 上传/拖拽样本；去背景、估倾斜角/笔粗/墨色；GLM 自动转写标签并支持人工校对；训练风格模型并导出扩散训练清单 | `core/style_engine.py`、`core/vision.py`、`core/runtime.py` |
-| **创作台** | 正文 → 手写稿；纸张预设（按热床过滤）、字号/行距/页边距/对齐/墨色/底纸（纯白/方格/横线）/种子与风格微调；最近作品切换 | `/api/generate` |
-| **矢量刀路** | 骨架中线（推荐）/ 墨迹轮廓；RDP 简化、毛刺修剪、最短笔画、二值化阈值；Canvas 预览（线稿/叠加原图/原图）、SVG/JSON 导出 | `core/vectorize.py` |
-| **相机对准** | 单应矩阵标定（演示相机/真实相机四点标定）；纸张自动检测 + 四角手动微调；刀路投影叠加；笔尖偏移手动或点击画面取点 | `core/camera.py` |
-| **上机打印** | 纸张 → 热床 → 工具头坐标变换；参数调整并重生成；边界检查；热床俯视刀路 + 加速模拟运行；导出 `.gcode` / `.gcode.3mf` / 干跑 G-code；上机安全说明 | `core/gcode.py` |
-| **模型与设置** | 5 个开源扩散模型选型矩阵与本机探测；GPU/PyTorch 状态；GLM 识图连通测试；机型与相机源设置；安全清单 | `/api/runtime`、`/api/vision/check` |
+| 总览 | 流水线 6 阶段、统计、运行状态 | `/api/overview` |
+| 笔迹样本 | 上传样本、去底/倾斜/笔宽/墨色分析、GLM 转写 + 人工校对、导出训练清单 | `core/style_engine.py`、`core/vision.py` |
+| 创作台 | 正文 → 手写稿；纸张/字号/行距/页边距/底纸/种子 | `core/glyph_engine.py`、`core/services.py` |
+| 矢量刀路 | 骨架中线 / 墨迹轮廓、RDP、毛刺修剪、SVG/JSON | `core/vectorize.py` |
+| 相机对准 | 单应矩阵标定、纸张四角、笔尖偏移、刀路投影 | `core/camera.py` |
+| 上机打印 | 坐标变换、边界检查、G-code / `.gcode.3mf` / 干跑 | `core/gcode.py` |
+| 模型与设置 | 模型选型、GPU/PyTorch/GLM 连通测试、机型与相机设置 | `core/runtime.py`、`/api/runtime` |
 
-## 端到端数据流
+## 生成链路现状（2026-12-22）
 
-```
-笔迹图片 ──► analyze_sample ──► 清洗稿 + 风格指标（倾斜/笔宽/墨色/抖动）
-                                  │
-GLM-4V-Flash（主；不可用时降级 4.1V-Thinking-Flash）──► 逐行文字标签（可人工校对）
-                                  ▼
-                         aggregate_style ──► 风格模型 vN + data/models/<id>/{manifest.json,labels.tsv,dataset/}
-                                  ▼
-正文 + 版式 ──► render_handwriting ──► art.png(纯墨迹, 用于矢量化) + art_preview.png(底纸预览)
-                                  ▼
-                         vectorize ──► 单线笔画路径（mm，纸面坐标）
-                                  ▼
-相机标定 H_img→bed ──► 检测纸张四角 ──► H_paper→bed ──► 刀路投影叠加
-                                  ▼
-工具头目标 = H_paper→bed(笔尖点) − 笔尖偏移 ──► 边界检查 ──► G-code ──► .gcode.3mf
-```
+1. **数据**：手写采集表（6 行 × 20 格）切格 + 已知标签 → 严格质检保留 **116 对 / 116 字**（train 104 / test 12，`data/char_pairs_clean`）。格线残片、贴边裁切、碎连通域样本全部丢弃；旧 5 页稿纸因 OCR 标签错位/不确定，仅保留脚本、不混入本轮训练。
+2. **模型**：FontDiffuser Phase 1 从官方 `ckpt/` 初始化，单风格微调至 `global_step_3000`（batch 4、fp16、lr $10^{-5}$、constant）。测试集 12 个未见字抽查：可读且风格统一，容忍平移 IoU 从 500 步 0.285 → 3000 步 0.339。
+3. **文段演示**（`data/passage_demo/`，200×128 mm @200 dpi）：中文 27 字走微调模型、标点回退楷体、英文/数字走 Comic Sans 手写体、希腊字母/数学符号走 Cambria Italic；示例文本含 $E=mc^2$、$\int x^2\,\mathrm{d}x=\tfrac13$、$\alpha+\beta=\gamma$。
+4. **OCR 入库**：`ocr_yolo_paddle.py` 用 YOLO26-Text 出框、PaddleOCR PP-OCRv6 识别。实测孤立手写单字识别置信度低，因此单字只收高置信框，词组/公式进 `words.jsonl`；孤立字标签由采集表顺序或人工校对提供。
+5. **英文/数学公式**：内容图字体按字符选择（宋体 / Cambria / Segoe UI Symbol / Arial），模型可对任意字形条件生成；当前英文/公式用回退字体渲染，待回收 `english_math_sheet.png`（117 格：A–Z、a–z、0–9、数学符号、12 条公式）后重训即可切换为个人手写模型输出。
 
-### 坐标与物理约束
-- 热床坐标：原点前左，X 向右、Y 向后；工具头目标 = 落笔点 − 笔尖偏移（笔架前置时偏移 Y 为负）。
-- 纸张必须放得进热床且放得进「扣除笔偏移后的可达区域」；例如 A1（256×256）+ 笔偏移 −20 mm 时 A5 可放，A1 mini（180×180）应选 A6/B6/卡片。
-- `.gcode.3mf`：基于 MIT 许可的社区 A1 骨架 3MF（`assets/a1_skeleton.gcode.3mf`，来源 `ChenmingHe0126/bambu-gcode-console`）替换 `Metadata/plate_1.gcode` 并更新 MD5；**导入后不要重新切片**。也可以把 `.gcode` 拷到 SD 卡从打印机屏幕运行。
-- 冷机笔绘：加热全关，E 仅作查看器虚拟挤出量；Z 升/降实现抬笔/落笔；起笔停留 3 秒供现场微调笔高；可选「干跑」全程抬笔走轨迹。
+## 坐标与物理约束
 
-## 新链路：字形条件图生图（2026-12-22 改造）
-
-按手绘链路图重构生成侧：`文本 → 逐字手写 TTF 字形（96×96）→ 图生图模型/字形直出 → 整页 → 矢量化 → G-code`；右侧 `笔迹拆分/粗细压力` 与硬件 `相机+激光光点+MCU闭环` 已给出设计并完成光点检测模块。详见 **`docs/GLYPH_PIPELINE.md`** 与 `docs/HARDWARE_LOOP.md`。
-
-- **字形直出（当前默认 `glyph_ttf`）**：逐字用「李国夫手写体」栅格化并微调抖动，0.3 s/页；新样张 `data/outputs/c_43f54ed4bd/art_preview.png`（矢量化 `v_bcbb6007ea`，564 段 / 1247.8 mm）。比旧版楷体倾斜明显更接近本人细笔楷行书，但**仍是字体直出，不是学出来的个人字重**。
-- **Glyph2Hand 图生图（`glyph2hand`，实验）**：5 页 → 543 对 / 291 字；残差 U-Net + PatchGAN，3200 步 / 153.5 s / RTX 5070 8 GB；验证 L1 0.146、IoU 0.040，输出仍是模糊字影，**未达可用标准，未设为默认**。
-- 字体：直出用李国夫手写体（视觉最像；Panache 仓库未附再分发许可，仅个人本地使用）；模型输入用志莽行书（SIL OFL 1.1，`assets/fonts/zhimangxing.ttf` + 许可）。8 个候选字体评分见 `docs/GLYPH_PIPELINE.md`。
-- 尚未完成：更干净/更大规模成对字数据、更强的条件图生图模型（ControlNet/FontDiffuser 类）、逐段粗细→压力/速度 G-code 调制、真实相机 + MCU 闭环。
-
-## 真实手写样本验证（本地私有数据，不随仓库分发）
-
-仓库不包含任何真实用户的照片、姓名、学号、班级或手写正文；`data/`、`research/`、`.env` 均被 `.gitignore` 排除。开发时用 5 页 20×20 方格稿纸手写样本做过本地验证，脱敏后的结论：
-
-- 预处理：局部背景 + 滞后阈值 + Hough 去格线 + 白平衡；风格聚合可稳定得到倾斜角、笔重、墨色、抖动等参数；
-- GLM 识图 5/5 成功，但存在逐字空格与误识，需人工校对（应用内提供逐样本「编辑标签」）；
-- 多用户使用时请为每个写作者建立独立档案；`data/` 下的原图、标签、模型与导出物只保存在本机。
-
-## 开源扩散模型结论（摘要）
-
-推荐 **DiffBrush**（ICCV 2025，MIT，整行手写扩散，中文可用 CASIA 自训）为主力；**One-DM**（ECCV 2024，MIT，单图 one-shot 词级）做冷启动；DiffusionPen 为英文 5-shot 基线；TGC-Diff 为中文行级备选（许可证未明）；FontDiffuser 是字形扩散、不适合手写。**当前机器 RTX 5070 Laptop 8 GB 显存、无权重**；完整矩阵、许可与命令见 `docs/MODELS.md`。
-
-**要真正训练**见 `docs/TRAINING_PLAYBOOK.md`（2026-12 核对）：8 GB 本机已实测 SD1.5 风格 LoRA 链路（`scripts/train_sd15_lora.py`，峰值显存 3.71 GB、220 步 69 s；但两种超参下输出要么塌缩成空白纸、要么仍是毛笔书法风，**不能当个人字体**）；要「个人笔迹 + 任意中文」建议租 24 GB 云卡跑 **TGC-Diff 微调**（ICDAR 2025 最佳论文，中文行级，公开中文数据与 `finetune.sh`）；要「任意中文最稳」走 **Qwen-Image / Qwen-Image-2.1 LoRA**（12–24 GB，DiffSynth/SimpleTuner/Unsloth）；DiffInk（ICLR 2026）是在线轨迹路线、InkSpire 未放码。
-
-## Panache 仓库研究
-
-已通读 <https://github.com/SXP-Simon/Panache>（v1.27.1，Rust + Flutter，AGPL-3.0-only），笔记见 `docs/PANACHE_STUDY.md`。核心结论：Panache 是「手写字体 + 连通域扰动 + 纸样/照片合成 + MCP」的渲染排版工具，**不训练个人字体、不生成刀路/G-code**。已吸收：墨迹/底纸分离（格线只进预览层）、真实稿纸照片去格线与白平衡、底纸样式、显式种子可复现、本机自定义 TTF 环境变量（`INKPLOT_CJK_FONT` / `INKPLOT_LATIN_FONT`）。
-
-## 多用户与隐私（去敏感）
-
-- 仓库**不包含**任何真实用户的姓名、学号、班级、学校、手写照片、手写正文或 API Key；`data/`、`research/`、`.env`、`assets/fonts/liguofu.ttf`（许可待确认）均被 `.gitignore` 排除。
-- 每位写作者在应用内建独立档案（`profiles` 表隔离样本/模型/作品）；演示数据只有合成样本，人物名「示例写作者」为虚构占位。
-- 训练字表模板位于 `templates/training_sheet/`（A4 三页 · 330 个高频字，不含姓名）；运行 `python scripts/make_training_sheet.py` 可重新生成。
-- 真实照片、标签、训练产物只写本机 `data/`；对外分享前请清空 `data/` 或只提交 `templates/`。
-- 第三方模型（GLM 识图）会把样本图片发送给对应 API，敏感手写内容请先脱敏或改用本地模型。
-
-## 相关研究笔记
-
-- `docs/PANACHE_STUDY.md`：Panache（手写渲染/纸样/MCP）
-- `docs/FONTDIFFUSER_STUDY.md`：FontDiffuser（AAAI 2024，字形内容图 + 风格参考图 → 单字字形；96×96 像素空间扩散，MCA + StyleRSI + SCR；仅非商业研究许可）。已下载权重并实测：8 GB 显存可跑，约 1.3 s/字，真实手写参考 10 字中 9 字可读；外部调用见 `runtime/fontdiffuser_runner.py`（不随仓库分发其代码与权重）
-- `docs/MODELS.md` / `docs/TRAINING_PLAYBOOK.md`：扩散模型选型与训练路线
-- `docs/GLYPH_PIPELINE.md` / `docs/HARDWARE_LOOP.md`：字形链路与硬件闭环方案
+- 热床原点在前左，X 向右、Y 向后；工具头目标 $\mathbf{t}=\mathbf{p}_{\text{bed}}-\mathbf{o}_{\text{pen}}$（笔尖偏移 $\mathbf{o}_{\text{pen}}$ 前置时为负 Y）。
+- 纸张须同时落在热床与扣除笔偏移后的可达区域内：A1 256 mm 热床 + 20 mm 偏移可放 A5；A1 mini 180 mm 选 A6/B6。
+- `.gcode.3mf` 基于 `assets/a1_skeleton.gcode.3mf` 替换 `Metadata/plate_1.gcode` 并更新 MD5；冷机笔绘（加热全关、Z 抬落笔、起笔停留 3 s、可干跑）。
 
 ## 目录
 
 ```
-app.py                 FastAPI 入口（页面、API、静态托管、no-store 响应头）
-core/
-  config.py            路径、机型/纸张预设、环境变量
-  db.py                SQLite（profiles/samples/models/creations/vectors/plots/jobs/settings）
-  style_engine.py      风格分析、文本渲染、底纸合成
-  vectorize.py         骨架中线/轮廓、RDP、交叉口合并、排序、SVG
-  camera.py            单应矩阵、合成相机、纸张检测、场景渲染
-  gcode.py             坐标变换、边界检查、G-code、3MF 封装
-  vision.py            GLM 识图（清理思维链/空格规范/降级/测试）
-  runtime.py           扩散模型目录与本机探测、训练清单导出
-  services.py          业务编排（样本/训练任务/生成/矢量/刀路）
-  seed.py              首次启动演示数据
-web/                   原生 SPA（index.html / styles.css / app.js）
-scripts/               apply_he_labels.py 等
-tests/                 API 与 UI 冒烟测试
-docs/                  MODELS.md / PANACHE_STUDY.md / TEST_REPORT.md
-runtime/               运行时接入约定
-assets/                a1_skeleton.gcode.3mf + 许可
-research/              开源仓库研究快照（不随产品发布）
+app.py                  FastAPI 入口与静态托管
+core/                   config/db/style_engine/vectorize/camera/gcode/vision/runtime/services/glyph_engine/pressure
+web/                    原生 SPA（index.html / styles.css / app.js）
+runtime/                fontdiffuser_runner.py / passage_writer.py / fontdiffuser_phase1 说明
+scripts/                数据采集、OCR、质检、数据集构建、训练与评测脚本
+assets/                 a1_skeleton.gcode.3mf、字体（liguofu.ttf 不入库）
+templates/              A4 330 字训练字表模板
+tests/                  test_api_e2e.py、ui_shot.js
+docs/                   OCR_DATA_PIPELINE.md、FONTDIFFUSER_STUDY.md、GLYPH_PIPELINE.md、HARDWARE_LOOP.md、MODELS.md、TRAINING_PLAYBOOK.md、PANACHE_STUDY.md、TEST_REPORT.md
 ```
+
+## 隐私与许可
+
+- 仓库不含真实姓名、学号、班级、学校、手写照片、正文与 API Key；`data/`、`research/`、`.env` 均在 `.gitignore`。
+- `.env` 密钥仅后端读取，不回传前端、不写日志、不进 G-code；GLM 转写会将样本图上传至智谱 API，敏感内容请先脱敏或改用本地模型。
+- FontDiffuser 无 LICENSE 文件，仅限非商业研究；其代码/权重只放本机 `research/FontDiffuser/`，不随仓库分发。Panache 为 AGPL-3.0，仅学习其思路，未拷贝代码。
 
 ## 验证
 
 ```bash
-python -m py_compile app.py core/*.py
+python -m py_compile app.py core/*.py runtime/*.py scripts/*.py
 node --check web/app.js
-python tests/test_api_e2e.py        # 后端端到端（独立临时数据库，不污染现有数据）
-node tests/ui_shot.js               # 若已 npm i playwright，可对每页截图并检查控制台错误
+python tests/test_api_e2e.py
 ```
-
-详见 `docs/TEST_REPORT.md`。
 
 ## 已知边界
 
-1. 生成默认是**本地风格模拟**（不是扩散模型）；真扩散需按 `docs/MODELS.md` 在合适 GPU 上接入。
-2. 自动识图标签存在少量误识（尤其连笔/行书）；已提供逐样本「编辑标签」人工校对。
-3. 合成相机与 G-code 只在本机做了几何/打包验证，**未在真实拓竹打印机上执行**；上机前必须干跑、垫板、留人看护。
-4. 真实 USB/IP 摄像头取帧依赖 `cv2.VideoCapture`，本机无硬件未实测；合成相机路径已完整验证。
-5. 未实现通过局域网 MQTT/FTPS 直接发送到打印机；请用导出的 `.gcode.3mf` / `.gcode`。
+1. 本轮微调只覆盖 116 个采集表字，集外字依赖预训练先验，可能偶发结构错误；补数据后重训即可扩展。
+2. 英文/公式当前为手写体回退字形，不是模型输出；采集表回收后走同一微调链路。
+3. 合成相机与 G-code 只做几何/打包验证，未在真实拓竹上执行；上机前干跑、垫板、留人看护。
+4. 真实 USB/IP 摄像头取帧未在本机硬件实测；合成相机路径已验证。
+5. 不通过 MQTT/FTPS 直连打印机，统一导出 `.gcode.3mf` / `.gcode`。

@@ -136,7 +136,7 @@ def main() -> None:
                 layout["chars"].append({"page": pg + 1, "row": r + 1, "col": c + 1, "index": idx + 1, "char": ch,
                                         "tag": tag, "write_box_mm_top_left": [round(wx0, 2), round(wy0, 2)], "write_box_mm": [15.8, 15.8]})
         # 页脚
-        foot = f"墨轨 InkPlot · 字形训练材料 · 第 {pg + 1} 页 / 共 {pages} 页　（拍照时请让整页平整、四角定位块清晰）"
+        foot = f"拓竹写字机 · 字形训练材料 · 第 {pg + 1} 页 / 共 {pages} 页　（拍照时请让整页平整、四角定位块清晰）"
         fb = d.textbbox((0, 0), foot, font=f_foot)
         d.text(((W - (fb[2] - fb[0])) / 2, mm(288.0)), foot, font=f_foot, fill=(140, 150, 160))
         images.append(im)

@@ -1,4 +1,4 @@
-"""墨轨 InkPlot Studio — 拓竹笔迹打字机上位机（FastAPI 后端 + 静态前端）。
+"""拓竹写字机（InkPlot Studio）— 把拓竹打印机改成笔迹打字机的上位机（FastAPI 后端 + 静态前端）。
 
 启动：
     python app.py            # http://127.0.0.1:8765

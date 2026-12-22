@@ -1,4 +1,4 @@
-"""InkPlot Studio — 配置、路径与设备预设。"""
+"""拓竹写字机（InkPlot Studio）— 配置、路径与设备预设。"""
 from __future__ import annotations
 
 import os
@@ -37,7 +37,7 @@ def _load_dotenv() -> None:
 
 _load_dotenv()
 
-APP_NAME = "墨轨 InkPlot Studio"
+APP_NAME = "拓竹写字机 InkPlot"
 APP_VERSION = "0.1.0"
 
 # 拓竹机型打印范围（mm），A1 / P1 / X1 系列均为 256×256；A1 mini 为 180×180

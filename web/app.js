@@ -1,4 +1,4 @@
-/* 墨轨 InkPlot Studio — 前端单页应用（零构建，原生 JS） */
+/* 拓竹写字机（InkPlot Studio）— 前端单页应用（零构建，原生 JS） */
 'use strict';
 
 const VERSION = '0.1.0';
