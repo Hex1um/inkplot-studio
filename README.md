@@ -86,7 +86,7 @@ python app.py                   # http://127.0.0.1:8765
 | Phase 1 单风格微调 | 在 `research/FontDiffuser/` 运行 `python train.py --data_root <数据集> --init_ckpt_dir ckpt --output_dir outputs/inkplot_fd_v1 --train_batch_size 4 --max_train_steps 12000 --ckpt_interval 500 --learning_rate 1e-5 --lr_scheduler constant --lr_warmup_steps 200 --mixed_precision fp16 ...`（完整参数见 `runtime/fontdiffuser_phase1/`） |
 | 测试集抽查 | `python scripts/eval_fontdiffuser.py --ckpt <绝对路径>/global_step_3000 --style data/char_pairs_clean/images/g0101.png --out data/fd_eval_3000` |
 | 重建 YOLO 框数据集 | `python scripts/build_yolo_dataset.py` |
-| 写一段文段（红→紫压力色，LaTeX 公式） | `python runtime/passage_writer.py --ckpt <绝对路径>/outputs/inkplot_chars_v3/global_step_1500 --style data/yolo_chars_dataset/train/TargetImage/writer0/writer0+zh_005.jpg --variants 3 --font-mm 7.0 --paper-w 200 --paper-h 128 --dpi 300 --text "文字……\nHello 2026: $E = mc^2$，$\int x^2\,dx = \frac{1}{3}$" --out data/passage_demo` |
+| 写一段文段（红→紫压力色，LaTeX 公式） | `python runtime/passage_writer.py --ckpt <绝对路径>/outputs/inkplot_chars_v4/global_step_1500 --style data/style_refs_notes/pick/ref_15.png --variants 3 --font-mm 7.0 --paper-w 200 --paper-h 128 --dpi 300 --text "文字……\nHello 2026: $E = mc^2$，$\int x^2\,dx = \frac{1}{3}$" --out data/passage_demo` |
 | 抽查单字/公式模型 | `python scripts/eval_yolo_chars.py --ckpt <绝对路径>/outputs/inkplot_chars_v3/global_step_1500 --out data/chars_v3_eval`；`python scripts/eval_en_math_v2.py --ckpt <绝对路径>/outputs/inkplot_formula_v3/global_step_600 --dataset data/yolo_formula_dataset --max-chars 0 --out data/formula_v3_eval_600` |
 | 生成英文/数学采集表 | `python scripts/make_math_sheet.py` → `data/training_material/english_math_sheet.png` |
 
@@ -152,6 +152,13 @@ $$
 1. **单字模型（汉字+英文+数字+符号统一一个模型）** `outputs/inkplot_chars_v3/global_step_1500`：官方 `ckpt/` 初始化，batch 4、fp16、lr $10^{-5}$，1500 步。test 集抽查（`data/chars_v3_eval_1000/grid.jpg`）：汉字「道 大 行 我 多 用 学 分」与字母「W q X k p U」可读且风格统一。
 2. **公式/词模型** `outputs/inkplot_formula_v3/global_step_600`：从单字模型 `global_step_1500` 续训 600 步（lr $5\times10^{-6}$）。抽查（`data/formula_v3_eval_600/grid.jpg`）：短式 $mc^2,a^2,b^2,c^2,f(x),dx,\frac{dx}{dt},\sum a$ 生成可读；长式（$E=mc^2$、Hello world、矩阵等）样本仅 1–2 条且部分裁剪不全，输出仍不可读。
 3. **文段演示**（`data/passage_demo/`，200×128 mm @300 dpi）：中文 27 字 + 英文/数字「Hello 2026」全部由 `inkplot_chars_v3/global_step_1500` 生成；标点回退楷体；公式仍用 LaTeX 行内语法 `$...$`（matplotlib mathtext），因公式模型对长式尚不可用。防重复：同一字轮换 8 张真实字风格参考（汉字+字母混合）+ 不同种子 + 旋转/错切/缩放/基线抖动；落笔深浅红→紫。
+
+### 2026-12-22 追加：用 5 张笔记/试卷照片继续训练
+
+- **数据尝试**：`scripts/build_note_rows.py` 对新笔记 `new_4..new_6` 的 YOLO 框按行聚类（155 行）+ GLM 逐行转 LaTeX。抽查发现两栏排版/长公式被切分、GLM 标签与裁剪错位，**未把噪声样本混入训练**（按「看不清/裁剪错就丢弃」原则）。
+- **实际利用**：从 5 张照片里筛出 7 个干净真实手写字块作为风格参考（`data/style_refs_notes/pick/`，无格线/下划线），并继续训练单字模型：从 `inkplot_chars_v3/global_step_1500` 续训 1500 步（lr $3\times10^{-6}$）→ `outputs/inkplot_chars_v4/global_step_1500`；抽查 `data/chars_v4_eval_1500/grid.jpg`。
+- **文段**：`data/passage_demo/` 改用 `chars_v4/global_step_1500` + 笔记真实字块作风格参考（variant 轮换），字形比上一版更细、更斜、更接近日常笔记手写；公式仍为 LaTeX mathtext。
+- **说明**：当前目标样本仍以工整字表为主，因此模型学到的是「工整版」的本人笔迹；要复刻数学笔记里的连笔/草写，需要按 330 字表用**自然书写速度**再写一遍（每字 2–3 遍）后重新入库。
 
 ## 坐标与物理约束
 

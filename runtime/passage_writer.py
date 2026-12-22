@@ -648,6 +648,11 @@ def main() -> None:
         extra = [Path(x) for x in args.style_extra]
     else:
         extra = []
+        # 优先用从新笔记照片里筛出的真实手写风格参考（更像本人自然笔迹），再补 yolo 目标字
+        note_dir = ROOT / "data" / "style_refs_notes" / "pick"
+        for pth in sorted(note_dir.glob("ref_*.png"))[:8]:
+            if pth not in extra:
+                extra.append(pth)
         for ds in ("train", "test"):
             d = ROOT / "data" / "yolo_chars_dataset" / ds / "TargetImage" / "writer0"
             for sid in ("zh_005", "zh_015", "en_001", "en_004", "en_007", "en_010", "zh_030", "zh_040"):
