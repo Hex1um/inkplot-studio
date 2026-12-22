@@ -1,0 +1,15 @@
+.env
+__pycache__/
+*.pyc
+data/
+research/
+.workbuddy/
+node_modules/
+.env.*
+!.env.example
+*.log
+assets/fonts/liguofu.ttf
+*.pem
+*.key
+.venv/
+.pytest_cache/

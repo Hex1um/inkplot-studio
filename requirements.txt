@@ -1,0 +1,8 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pillow>=10.4
+python-multipart>=0.0.9
+opencv-python-headless>=4.10
+scipy>=1.13
+scikit-image>=0.24
+numpy>=1.26

@@ -1,0 +1,1 @@
+"""InkPlot Studio core package."""

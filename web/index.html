@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate, max-age=0">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <title>墨轨 InkPlot Studio · 拓竹笔迹打字机上位机</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css?v=0.1.0">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <a class="brand" href="#/dashboard" aria-label="墨轨 InkPlot Studio 首页">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 40 40" fill="none">
+          <rect x="1" y="1" width="38" height="38" rx="11" stroke="currentColor" stroke-opacity=".35"/>
+          <path d="M11 27c3.2-9.6 6.1-14.2 8.8-13.7 2.7.5 2.4 5.6-.9 15.2" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+          <path d="M21.2 16.8c4.9 1.6 7.7 4.4 8.4 8.4" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+          <circle cx="27.4" cy="13.2" r="1.8" fill="currentColor"/>
+        </svg>
+      </span>
+      <span class="brand-text">
+        <strong>墨轨</strong>
+        <small>INKPLOT STUDIO</small>
+      </span>
+    </a>
+
+    <button class="profile-switch" id="profileSwitch" type="button" title="切换写作者档案">
+      <span class="avatar" id="profileAvatar">墨</span>
+      <span class="profile-meta">
+        <small>当前写作者</small>
+        <strong id="profileName">加载中…</strong>
+      </span>
+      <svg class="chev" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+
+    <nav class="nav" id="nav" aria-label="主导航">
+      <a class="nav-item" data-route="dashboard" href="#/dashboard"><span class="nav-ico"><svg viewBox="0 0 20 20"><path d="M3 9.2 10 3l7 6.2V17h-4.6v-5H7.6v5H3V9.2Z"/></svg></span><span>总览</span><em>01</em></a>
+      <a class="nav-item" data-route="samples" href="#/samples"><span class="nav-ico"><svg viewBox="0 0 20 20"><path d="M4 15.5c2-5.6 3.7-8.4 5.3-8.2 1.6.2 1.5 3.3-.4 8.4M11 9.6c2.7 1 4.2 2.7 4.6 5.2M4 4.5h12M4 17h12"/></svg></span><span>笔迹样本</span><em>02</em></a>
+      <a class="nav-item" data-route="studio" href="#/studio"><span class="nav-ico"><svg viewBox="0 0 20 20"><path d="M4 16.5h12M5 13.2l7.6-9.4 2.6 2.1-7.6 9.4-3.3.9.7-3Z"/></svg></span><span>创作台</span><em>03</em></a>
+      <a class="nav-item" data-route="vector" href="#/vector"><span class="nav-ico"><svg viewBox="0 0 20 20"><path d="M3.5 15.5c2.5-7 4.5-10.4 6.5-10 2 .4 1.6 4.2-.8 10M12 7.5c2.2 2.3 3.7 4.8 4.4 7.6"/><circle cx="4" cy="15.5" r="1.4"/><circle cx="16.4" cy="15.1" r="1.4"/></svg></span><span>矢量刀路</span><em>04</em></a>
+      <a class="nav-item" data-route="camera" href="#/camera"><span class="nav-ico"><svg viewBox="0 0 20 20"><path d="M3 6.5h3.2l1.2-1.8h5.2l1.2 1.8H17v9.8H3V6.5Z"/><circle cx="10" cy="11.2" r="3.1"/></svg></span><span>相机对准</span><em>05</em></a>
+      <a class="nav-item" data-route="plot" href="#/plot"><span class="nav-ico"><svg viewBox="0 0 20 20"><path d="M3 16.5h14M5 13V8.5h10V13M7 8.5V5h6v3.5M8.5 5V2.8h3V5M8 13v-2.2h4V13"/></svg></span><span>上机打印</span><em>06</em></a>
+      <a class="nav-item" data-route="models" href="#/models"><span class="nav-ico"><svg viewBox="0 0 20 20"><path d="M10 2.8 16.6 6v8L10 17.2 3.4 14V6L10 2.8ZM3.6 6.1 10 9.3l6.4-3.2M10 9.3v7.7"/></svg></span><span>模型与设置</span><em>07</em></a>
+    </nav>
+
+    <div class="side-foot">
+      <div class="device-card" id="deviceCard">
+        <div class="device-row"><span class="dot dot-ok"></span><strong id="sideMachine">Bambu Lab A1</strong></div>
+        <div class="device-sub" id="sideMachineSub">256 × 256 mm · 模拟相机</div>
+      </div>
+      <div class="version-line"><span>InkPlot Studio</span><span>v0.1.0</span></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-title">
+        <div class="crumb" id="crumb">工作台 / 总览</div>
+        <h1 id="pageTitle">总览</h1>
+      </div>
+      <div class="top-actions">
+        <span class="pill" id="pillVision" title="样本文本自动转写"><span class="dot"></span><span>GLM 识图</span></span>
+        <span class="pill" id="pillRuntime" title="当前生成后端"><span class="dot dot-amber"></span><span>运行状态</span></span>
+        <button class="btn btn-primary btn-sm" id="btnQuickCreate" type="button">开始创作</button>
+      </div>
+    </header>
+    <section id="view" class="view" aria-live="polite"></section>
+  </main>
+</div>
+
+<div id="toastRoot" class="toast-root" aria-live="assertive"></div>
+<div id="modalRoot" class="modal-root" hidden></div>
+
+<script src="/static/app.js?v=0.1.0"></script>
+</body>
+</html>

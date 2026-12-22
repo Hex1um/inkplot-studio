@@ -1,0 +1,9 @@
+# 本地 8 GB LoRA 实验依赖（torch 需按 CUDA 版本单独安装，见 docs/TRAINING_PLAYBOOK.md）
+# pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu128
+diffusers>=0.35
+transformers>=4.51
+accelerate>=1.5
+peft>=0.14
+safetensors>=0.5
+huggingface_hub>=0.30
+Pillow>=10
