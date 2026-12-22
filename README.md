@@ -1,5 +1,7 @@
 # 墨轨 InkPlot Studio · 拓竹笔迹打字机上位机
 
+仓库：<https://github.com/Hex1um/inkplot-studio> · `git clone https://github.com/Hex1um/inkplot-studio.git`
+
 > 把一个人的字，写回纸上。  
 > 本地 Web 上位机：笔迹样本采集 → 风格建模 → 手写稿打样 → 单线矢量刀路 → 相机纸张对准 → 拓竹 G-code / `.gcode.3mf`。
 
