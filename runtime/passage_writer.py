@@ -206,6 +206,15 @@ def latex_alpha(expr: str, target_h_px: int) -> np.ndarray | None:
         return None
 
 
+def _shape_vec(img: np.ndarray) -> np.ndarray:
+    """把字形图缩到 24×24、模糊、减均值并归一化，用于候选字形与内容字形的形状相关性评分。"""
+    x = cv2.resize(img.astype(np.float32), (24, 24), interpolation=cv2.INTER_AREA)
+    x = cv2.GaussianBlur(x, (0, 0), 1.5)
+    x = x - x.mean()
+    n = float(np.linalg.norm(x)) + 1e-6
+    return (x / n).reshape(-1)
+
+
 class Diffuser:
     def __init__(self, repo: Path, ckpt: Path, style_path: Path | list[Path], device: str = "cuda:0",
                  steps: int = 20, guidance: float = 7.5, seed: int = 2026, variants: int = 3,
@@ -238,6 +247,7 @@ class Diffuser:
         if not self.style_tensors:
             raise SystemExit("没有可用的风格参考图")
         self.style_t = self.style_tensors[0]
+        self.best_of = 1
         self.en_style_tensors = []
         for sp in (en_style_paths or []):
             if Path(sp).exists():
@@ -263,27 +273,36 @@ class Diffuser:
         ct = self.tf(Image.fromarray(content))[None].to(self.device)
         pool_t = self.en_style_tensors if use_en else self.style_tensors
         style_t = pool_t[variant % len(pool_t)]
-        torch.manual_seed(self.seed + (ord(ch) % 9973) + variant * 7919)
-        t0 = time.time()
-        with torch.no_grad():
-            images = self.pipe.generate(content_images=ct, style_images=style_t, batch_size=1, order=self.ns.order,
-                                        num_inference_step=self.steps,
-                                        content_encoder_downsample_size=self.ns.content_encoder_downsample_size,
-                                        t_start=self.ns.t_start, t_end=self.ns.t_end, dm_size=self.ns.content_image_size,
-                                        algorithm_type=self.ns.algorithm_type, skip_type=self.ns.skip_type, method=self.ns.method,
-                                        correcting_x0_fn=self.ns.correcting_x0_fn)
-        img = images[0].resize((SIZE, SIZE))
-        arr = np.array(img.convert("L")).astype(np.float32)
-        alpha = np.clip((255.0 - arr) / 205.0, 0.0, 1.0) ** 0.80
-        alpha[alpha < 0.03] = 0.0
-        frac = float((alpha > 0.3).mean())
-        self.logs[f"{ch}#{variant}"] = {"seconds": round(time.time() - t0, 2), "ink_frac": round(frac, 4),
-                                        "style": self.style_paths[variant % len(self.style_paths)].name, "engine": "fontdiffuser"}
-        if frac < 0.004:
+        # 内容字形参考（印刷体 96×96 灰度），用于 best-of 候选挑选：选与目标字形最接近、最不易断笔/写错的候选
+        cg = cv2.cvtColor(cv2.resize(content, (SIZE, SIZE), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY)
+        cvec = _shape_vec(255.0 - cg.astype(np.float32))
+        t0 = time.time(); best = None; best_sc = -1e9; n_gen = max(1, int(getattr(self, "best_of", 1)))
+        for k in range(n_gen):
+            torch.manual_seed(self.seed + (ord(ch) % 9973) + variant * 7919 + k * 104729)
+            with torch.no_grad():
+                images = self.pipe.generate(content_images=ct, style_images=style_t, batch_size=1, order=self.ns.order,
+                                            num_inference_step=self.steps,
+                                            content_encoder_downsample_size=self.ns.content_encoder_downsample_size,
+                                            t_start=self.ns.t_start, t_end=self.ns.t_end, dm_size=self.ns.content_image_size,
+                                            algorithm_type=self.ns.algorithm_type, skip_type=self.ns.skip_type, method=self.ns.method,
+                                            correcting_x0_fn=self.ns.correcting_x0_fn)
+            img = images[0].resize((SIZE, SIZE))
+            arr = np.array(img.convert("L")).astype(np.float32)
+            alpha = np.clip((255.0 - arr) / 205.0, 0.0, 1.0) ** 0.80
+            alpha[alpha < 0.03] = 0.0
+            frac = float((alpha > 0.3).mean())
+            if frac < 0.004:
+                continue
+            sc = float(np.dot(_shape_vec(alpha * 255.0), cvec))
+            if sc > best_sc:
+                best_sc, best = sc, alpha
+        self.logs[f"{ch}#{variant}"] = {"seconds": round(time.time() - t0, 2), "best_of": n_gen, "score": round(best_sc, 3),
+                                        "engine": "fontdiffuser_v7"}
+        if best is None:
             self.cache[key] = None
             return None
-        self.cache[key] = alpha
-        return alpha
+        self.cache[key] = best
+        return best
 
 
     def word_alpha(self, word: str, variant: int = 0) -> np.ndarray | None:
@@ -578,7 +597,12 @@ def compose(text: str, gen: Diffuser, paper_w_mm: float = 200.0, paper_h_mm: flo
                         sc = 1.12 * (1.0 + float(rng.normal(0, 0.03 if occ == 0 else 0.07)))
                         target = int(round(font_px * sc))
                         a_big = cv2.resize(a, (target, target), interpolation=cv2.INTER_AREA)
-                        a_big = np.clip(a_big * 1.30, 0.0, 1.0)
+                        a_big = np.clip(a_big * 1.45, 0.0, 1.0)
+                        # 轻微闭运算 + 膨胀，桥接细笔断口（针对「裂字」）
+                        k3 = np.ones((3, 3), np.uint8)
+                        a_big = cv2.morphologyEx(a_big, cv2.MORPH_CLOSE, k3)
+                        a_big = cv2.dilate(a_big, np.ones((2, 2), np.uint8)) * 0.92
+                        a_big = np.clip(a_big, 0.0, 1.0)
                         rot = float(rng.normal(0, 1.6 if occ == 0 else 4.2))
                         shear = float(rng.normal(0, 0.03 if occ == 0 else 0.085))
                         M = cv2.getRotationMatrix2D((target / 2, target / 2), rot, 1.0)
@@ -594,7 +618,9 @@ def compose(text: str, gen: Diffuser, paper_w_mm: float = 200.0, paper_h_mm: flo
                             sc = th / a_trim.shape[0]
                             nw, nh = max(1, int(round(a_trim.shape[1] * sc))), max(1, int(round(th)))
                             a_r = cv2.resize(a_trim, (nw, nh), interpolation=cv2.INTER_AREA)
-                            a_r = np.clip(a_r * 1.35, 0.0, 1.0)
+                            a_r = np.clip(a_r * 1.45, 0.0, 1.0)
+                            a_r = cv2.morphologyEx(a_r, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+                            a_r = np.clip(cv2.dilate(a_r, np.ones((2, 2), np.uint8)) * 0.92, 0.0, 1.0)
                             rot = float(rng.normal(0, 2.0 if occ == 0 else 4.5))
                             if abs(rot) > 0.15:
                                 pad = int(max(nw, nh) * 0.18) + 2
@@ -681,6 +707,7 @@ def main() -> None:
     ap.add_argument("--no-model", action="store_true", help="只用 TTF 回退（调试排版/着色）")
     ap.add_argument("--variants", type=int, default=3, help="每个字生成的形态变体数（轮换风格参考+种子）")
     ap.add_argument("--device", default="cuda:0")
+    ap.add_argument("--best-of", type=int, default=2, help="每个字形生成 N 个候选，按与内容字形形状相关性选最佳（默认 2，1 为关闭）")
     ap.add_argument("--en-ckpt", default="", help="英文/公式扩散模型权重目录（留空则英文走回退手写字体）")
     args = ap.parse_args()
     text = args.text.replace("\\n", "\n")
@@ -694,22 +721,34 @@ def main() -> None:
         extra = [Path(x) for x in args.style_extra]
     else:
         extra = []
-        # 优先用从新笔记照片里筛出的真实手写风格参考（更像本人自然笔迹），再补 yolo 目标字
-        note_dir = ROOT / "data" / "style_refs_notes" / "pick"
-        for pth in sorted(note_dir.glob("ref_*.png"))[:8]:
-            if pth not in extra:
-                extra.append(pth)
+        # 中文变体优先用「中文手写真实字」风格参考（避免数学符号/英文参考带偏汉字）：
+        # 顺序 yolo 汉字目标 -> 稿纸页汉字 -> 笔记真实字块
         for ds in ("train", "test"):
             d = ROOT / "data" / "yolo_chars_dataset" / ds / "TargetImage" / "writer0"
-            for sid in ("zh_005", "zh_015", "en_001", "en_004", "en_007", "en_010", "zh_030", "zh_040"):
+            for sid in ("zh_005", "zh_015", "zh_030", "zh_040", "zh_050", "zh_060"):
                 pth = d / f"writer0+{sid}.jpg"
                 if pth.exists() and pth not in extra:
                     extra.append(pth)
+        for ds in ("train", "test"):
+            d = ROOT / "data" / "he_yolo_chars" / ds / "TargetImage" / "writer0"
+            if d.exists():
+                for pth in sorted(d.glob("*.jpg"))[:6]:
+                    if pth not in extra:
+                        extra.append(pth)
+        note_dir = ROOT / "data" / "style_refs_notes" / "pick"
+        for pth in sorted(note_dir.glob("ref_*.png"))[:4]:
+            if pth not in extra:
+                extra.append(pth)
     t0 = time.time()
     gen = None; gen_en = None
     if not args.no_model:
         en_refs = []
         for ds in ("train", "test"):
+            d2 = ROOT / "data" / "eng_words_dataset" / ds / "TargetImage" / "writer0"
+            if d2.exists():
+                for pth in sorted(d2.glob("*.jpg"))[:6]:
+                    if pth not in en_refs:
+                        en_refs.append(pth)
             d1 = ROOT / "data" / "yolo_chars_dataset" / ds / "TargetImage" / "writer0"
             for sid in ("en_001", "en_004", "en_007", "en_010", "en_013", "en_016", "en_019", "en_022"):
                 pth = d1 / f"writer0+{sid}.jpg"
@@ -717,6 +756,7 @@ def main() -> None:
                     en_refs.append(pth)
         gen = Diffuser(repo, ckpt, Path(args.style), device=args.device, steps=args.steps, guidance=args.guidance,
                        seed=args.seed, variants=args.variants, extra_styles=extra, en_style_paths=en_refs)
+        gen.best_of = max(1, int(args.best_of))
         if args.en_ckpt:
             en_ckpt = Path(args.en_ckpt)
             if not en_ckpt.is_absolute():

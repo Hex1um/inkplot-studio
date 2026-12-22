@@ -204,6 +204,15 @@ $$
   - 大写/数字：总高 0.95em，底边齐基线。
 - 验证：`data/eng_desc_check/`、`data/passage_demo/`（`Enjoy the journey, my good friend! / Hello 2026, stay curious!`），y/j/g 明显落到基线以下。
 
+### 2026-12-22 追加 7：修复汉字断裂 + 英文候选优选
+
+- 根因：① 文段默认主风格参考用了笔记里的数学符号/英文块（`ref_15` 等），中文汉字被带偏、笔画断裂；② 单次采样随机性大，部分字/字母走形；③ 细笔断口未桥接。
+- 修复（`runtime/passage_writer.py`）：
+  1. **中文风格参考池只放中文手写字**：yolo 汉字目标（zh_005/015/030/040…）→ 稿纸页汉字 → 笔记字块；英文单独用 `en_style_tensors`（英文词目标 + 英文字母目标）。
+  2. **best-of 候选优选**（`--best-of 2` 默认）：每个字形生成 2 个候选，按与印刷体内容字形的形状相关性（24×24 模糊归一化内积）选最接近、最完整的一个。
+  3. **断笔桥接**：CJK/Latin 合成前做 3×3 闭运算 + 2×2 轻度膨胀 + alpha 提升（×1.45），桥接细笔断口。
+- 结果：`data/passage_demo/`（v7 权重 + zh_005 主参考 + best-of 2 + 中文风格池）。中文「字/温/度/心/见/光」等不再断裂；英文 `Enjoy the journey, my good friend! / Hello 2026, stay curious!` 可读（`good/curious` 等仍有字母走形，受限于 96×96 单字模型）。
+
 ## 坐标与物理约束
 
 - 热床原点在前左，X 向右、Y 向后；工具头目标 $\mathbf{t}=\mathbf{p}_{\text{bed}}-\mathbf{o}_{\text{pen}}$（笔尖偏移 $\mathbf{o}_{\text{pen}}$ 前置时为负 Y）。
