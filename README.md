@@ -168,6 +168,15 @@ $$
 - 续训：从 `inkplot_chars_v4/global_step_1500` 再训 1500 步（lr $3\times10^{-6}$）→ `outputs/inkplot_chars_v5/global_step_1500`；抽查 `data/chars_v5_eval_1500/grid.jpg`（度 分 杯 能 用 取 精 离 可读）。
 - 文段：`data/passage_demo/` 已用 v5 权重重生成；公式仍为 LaTeX mathtext。
 
+### 2026-12-22 追加 3：清除格线痕迹并再训（chars_v6）
+
+- 现象：生成字里偶尔带横/竖格线残影。原因：① 部分训练目标/风格参考里仍有浅灰格线或下划线；② 采样风格参考 `ref_14` 自带下划线。
+- 处理：
+  1. `scripts/clean_grid_residue.py`：浅灰阈值 225 检测贴边长直线（≥42/40px）与细长孤立连通域，抹除并清掉抗锯齿边；清理 23 张；同时移除带下划线的 `ref_14.png`。
+  2. 仍检测到线残片的样本直接丢弃：`yolo_chars_dataset` 丢 4（301 保留）、`he_yolo_chars` 丢 12（199 保留），重建 `data/chars_mix_dataset`（train 432 / test 59）。
+  3. 从 `inkplot_chars_v5/global_step_1500` 再训 800 步（lr $3\times10^{-6}$）→ `outputs/inkplot_chars_v6/global_step_800`。
+- 结果：`data/passage_demo/`、`data/passage_long/` 用 v6 重生成，抽查无格线痕迹；字迹仅余模型自身误写问题。
+
 ## 坐标与物理约束
 
 - 热床原点在前左，X 向右、Y 向后；工具头目标 $\mathbf{t}=\mathbf{p}_{\text{bed}}-\mathbf{o}_{\text{pen}}$（笔尖偏移 $\mathbf{o}_{\text{pen}}$ 前置时为负 Y）。
