@@ -184,6 +184,15 @@ $$
 - 合并进 `data/chars_mix_dataset`：共 523 项（train 479 / test 44）；从 `inkplot_chars_v6/global_step_800` 再训 800 步（lr $2.5\times10^{-6}$）→ `outputs/inkplot_chars_v7/global_step_800`。
 - `data/passage_demo/` 用 v7 重生成（增测「创新、协调、绿色、开放、共享」新字），无格线痕迹。
 
+### 2026-12-22 追加 5：英文专项改进（英文仍不够好）
+
+- 新 3 张英文笔记/作文页：YOLO26-Text 检出 393 框 → 候选 316 个词框 → GLM 词级 OCR + 英语词典校验（163）→ 去笔记本横线 + 形状相关性校验 + 人工规则剔除误标（`err`/`China` 等）→ 保留 **109 对英文单词/短语**（`data/eng_words_dataset`，train 98/test 11）。
+- 训练了整词模型 `outputs/inkplot_en_v4/global_step_1000`（从 `chars_v7` 续训 1000 步，lr $10^{-5}$）；抽查 `data/eng_v4_eval/grid.jpg`：整词生成仍不稳定（词内字母会走形），**不作为默认**，保留作实验。
+- 实测更有效的两项修复（已默认启用，`runtime/passage_writer.py`）：
+  1. **英文字母专用风格参考池**：英文/数字走 `en_style_tensors`（8 张真实英文字母 + 6 张英文词目标图），汉字走笔记字块风格池；
+  2. **小写 x-height 与基线对齐**：小写字母按 0.70em、大写/数字 0.95em 缩放并统一底边对齐基线（之前所有字母同高导致 HELLO 观感）。
+- 结果见 `data/passage_demo/`：`Hello 2026, stay curious!` 已能清晰读出大小写混排的手写英文；公式仍为 LaTeX mathtext。
+
 ## 坐标与物理约束
 
 - 热床原点在前左，X 向右、Y 向后；工具头目标 $\mathbf{t}=\mathbf{p}_{\text{bed}}-\mathbf{o}_{\text{pen}}$（笔尖偏移 $\mathbf{o}_{\text{pen}}$ 前置时为负 Y）。

@@ -209,7 +209,7 @@ def latex_alpha(expr: str, target_h_px: int) -> np.ndarray | None:
 class Diffuser:
     def __init__(self, repo: Path, ckpt: Path, style_path: Path | list[Path], device: str = "cuda:0",
                  steps: int = 20, guidance: float = 7.5, seed: int = 2026, variants: int = 3,
-                 extra_styles: list[Path] | None = None):
+                 extra_styles: list[Path] | None = None, en_style_paths: list[Path] | None = None):
         import torch
         import torchvision.transforms as T
         self.torch = torch
@@ -238,16 +238,21 @@ class Diffuser:
         if not self.style_tensors:
             raise SystemExit("没有可用的风格参考图")
         self.style_t = self.style_tensors[0]
-        self.cache: dict[tuple[str, int], np.ndarray | None] = {}
+        self.en_style_tensors = []
+        for sp in (en_style_paths or []):
+            if Path(sp).exists():
+                self.en_style_tensors.append(self.tf(Image.open(sp).convert("RGB"))[None].to(device))
+        self.cache: dict[tuple, np.ndarray | None] = {}
         self.logs: dict[str, dict] = {}
 
     def close(self):
         os.chdir(self.old_cwd)
 
-    def glyph_alpha(self, ch: str, variant: int = 0) -> np.ndarray | None:
-        """生成单字 96×96 墨迹 alpha；variant 轮换风格参考字 + 扩散种子，重复出现时形态不同。"""
+    def glyph_alpha(self, ch: str, variant: int = 0, pool: str = "cjk") -> np.ndarray | None:
+        """生成单字 96×96 墨迹 alpha；variant 轮换风格参考字 + 扩散种子；pool='en' 用英文词/字母风格参考。"""
         variant = int(variant) % self.variants
-        key = (ch, variant)
+        use_en = (pool == "en" and len(self.en_style_tensors) > 0)
+        key = (ch, variant, "en" if use_en else "cjk")
         if key in self.cache:
             return self.cache[key]
         content = render_content(ch)
@@ -256,7 +261,8 @@ class Diffuser:
             return None
         torch = self.torch
         ct = self.tf(Image.fromarray(content))[None].to(self.device)
-        style_t = self.style_tensors[variant % len(self.style_tensors)]
+        pool_t = self.en_style_tensors if use_en else self.style_tensors
+        style_t = pool_t[variant % len(pool_t)]
         torch.manual_seed(self.seed + (ord(ch) % 9973) + variant * 7919)
         t0 = time.time()
         with torch.no_grad():
@@ -372,8 +378,21 @@ def _trim_alpha(a: np.ndarray) -> np.ndarray | None:
 
 
 def _flush_buf(buf: str, font_px: float, toks: list[dict], gen_en) -> None:
-    for c in buf:
+    i = 0
+    while i < len(buf):
+        m = re.match(r"[A-Za-z][A-Za-z'\-]*[A-Za-z]|[A-Za-z]{2,}", buf[i:])
+        if m and gen_en is not None:
+            word = m.group(0)
+            raw = gen_en.word_alpha(word, 0)
+            a = _trim_alpha(raw) if raw is not None else None
+            if a is not None:
+                th = font_px * 1.06
+                w = a.shape[1] * (th / a.shape[0]) + font_px * 0.16
+                toks.append({"type": "word", "text": word, "alpha0": a, "h": th, "w": w})
+                i += len(word); continue
+        c = buf[i]
         toks.append({"type": "char", "ch": c, "w": char_advance(c, font_px)})
+        i += 1
 
 
 def tokenize_paragraph(para: str, font_px: float, gen_en=None) -> list[dict]:
@@ -484,7 +503,7 @@ def compose(text: str, gen: Diffuser, paper_w_mm: float = 200.0, paper_h_mm: flo
                 expr = t["expr"]
                 occ_l = occurrences.get("latex:" + expr, 0); occurrences["latex:" + expr] = occ_l + 1
                 used_model = False
-                if gen_en is not None:
+                if gen_en is not None and getattr(gen_en, "latex_model", False):
                     cont = render_latex_content_96(expr)
                     if cont is not None:
                         raw = gen_en.image_alpha(cont, "latex:" + expr, occ_l % max(1, gen_en.variants))
@@ -526,9 +545,10 @@ def compose(text: str, gen: Diffuser, paper_w_mm: float = 200.0, paper_h_mm: flo
                 tgen = gen
                 nvar = max(1, int(getattr(tgen, "variants", variants)))
                 variant_used = occ % nvar
-                a = tgen.glyph_alpha(ch, variant_used)
+                pool = "en" if is_latin else "cjk"
+                a = tgen.glyph_alpha(ch, variant_used, pool=pool)
                 if a is None and variant_used != 0:
-                    variant_used = 0; a = tgen.glyph_alpha(ch, 0)
+                    variant_used = 0; a = tgen.glyph_alpha(ch, 0, pool=pool)
                 if a is not None:
                     if is_cjk:
                         sc = 1.12 * (1.0 + float(rng.normal(0, 0.03 if occ == 0 else 0.07)))
@@ -545,7 +565,8 @@ def compose(text: str, gen: Diffuser, paper_w_mm: float = 200.0, paper_h_mm: flo
                         # 英文/数字：模型输出 96×96 字母 → 裁 bbox → 按字号缩放，比例间距
                         a_trim = _trim_alpha(a)
                         if a_trim is not None:
-                            th = font_px * 0.98 * (1.0 + float(rng.normal(0, 0.04 if occ == 0 else 0.07)))
+                            hfact = 0.70 if ch.islower() else 0.95
+                            th = font_px * hfact * (1.0 + float(rng.normal(0, 0.04 if occ == 0 else 0.07)))
                             sc = th / a_trim.shape[0]
                             nw, nh = max(1, int(round(a_trim.shape[1] * sc))), max(1, int(round(th)))
                             a_r = cv2.resize(a_trim, (nw, nh), interpolation=cv2.INTER_AREA)
@@ -559,11 +580,12 @@ def compose(text: str, gen: Diffuser, paper_w_mm: float = 200.0, paper_h_mm: flo
                                 ys2, xs2 = np.where(a_r > 0.08)
                                 if len(xs2):
                                     a_r = a_r[ys2.min():ys2.max() + 1, xs2.min():xs2.max() + 1]
-                            tile = a_r; engine = "fontdiffuser_v3"
-                            # 英文用比例宽度：粘贴位置/前进量单独处理
+                            tile = a_r; engine = "fontdiffuser_v7"
+                            # 英文用比例宽度；小写按 x-height 缩放并底边对齐基线
                             th2, tw2 = tile.shape
-                            wob = font_px * 0.02 * np.sin((x / px_per_mm) / 6.0 + phase)
-                            ty = int(round(y - th2 * 0.86 + wob + rng.normal(0, font_px * (0.012 if occ == 0 else 0.03))))
+                            wob = font_px * 0.018 * np.sin((x / px_per_mm) / 6.0 + phase)
+                            baseline = y + 0.13 * font_px * 0.95
+                            ty = int(round(baseline - th2 + wob + rng.normal(0, font_px * (0.012 if occ == 0 else 0.03))))
                             paste_alpha(page, tile, int(round(x + (adv - tw2) / 2.0)), ty)
                             meta.append({"type": "char", "char": ch, "engine": engine, "variant": variant_used, "occurrence": occ, "adv_mm": round(adv / px_per_mm, 2)})
                             x += adv; drawn += 1
@@ -662,22 +684,30 @@ def main() -> None:
     t0 = time.time()
     gen = None; gen_en = None
     if not args.no_model:
+        en_refs = []
+        for ds in ("train", "test"):
+            d1 = ROOT / "data" / "yolo_chars_dataset" / ds / "TargetImage" / "writer0"
+            for sid in ("en_001", "en_004", "en_007", "en_010", "en_013", "en_016", "en_019", "en_022"):
+                pth = d1 / f"writer0+{sid}.jpg"
+                if pth.exists() and pth not in en_refs:
+                    en_refs.append(pth)
         gen = Diffuser(repo, ckpt, Path(args.style), device=args.device, steps=args.steps, guidance=args.guidance,
-                       seed=args.seed, variants=args.variants, extra_styles=extra)
+                       seed=args.seed, variants=args.variants, extra_styles=extra, en_style_paths=en_refs)
         if args.en_ckpt:
             en_ckpt = Path(args.en_ckpt)
             if not en_ckpt.is_absolute():
                 en_ckpt = ROOT / en_ckpt
             fstyles = []
             for ds in ("train", "test"):
-                d = ROOT / "data" / "yolo_formula_dataset" / ds / "TargetImage" / "writer0"
-                for key in ("fm_09", "fm_10", "fm_12", "fm_16", "fm_13", "fm_14"):
-                    pth = d / f"writer0+{key}.jpg"
-                    if pth.exists() and pth not in fstyles:
-                        fstyles.append(pth)
+                d = ROOT / "data" / "eng_words_dataset" / ds / "TargetImage" / "writer0"
+                if d.exists():
+                    for pth in sorted(d.glob("*.jpg"))[:10]:
+                        if pth not in fstyles:
+                            fstyles.append(pth)
             fstyles = fstyles or [Path(args.style)]
             gen_en = Diffuser(repo, en_ckpt, fstyles[0], device=args.device, steps=args.steps, guidance=args.guidance,
                               seed=args.seed + 17, variants=max(1, min(args.variants, len(fstyles))), extra_styles=fstyles[1:])
+            gen_en.latex_model = ("formula" in str(en_ckpt).lower())
     try:
         res = compose(text, gen, paper_w_mm=args.paper_w, paper_h_mm=args.paper_h, dpi=args.dpi,
                       font_mm=args.font_mm, seed=args.seed, use_model=not args.no_model, variants=args.variants, gen_en=gen_en)
