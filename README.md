@@ -160,6 +160,14 @@ $$
 - **文段**：`data/passage_demo/` 改用 `chars_v4/global_step_1500` + 笔记真实字块作风格参考（variant 轮换），字形比上一版更细、更斜、更接近日常笔记手写；公式仍为 LaTeX mathtext。
 - **说明**：当前目标样本仍以工整字表为主，因此模型学到的是「工整版」的本人笔迹；要复刻数学笔记里的连笔/草写，需要按 330 字表用**自然书写速度**再写一遍（每字 2–3 遍）后重新入库。
 
+### 2026-12-22 追加 2：新 5 张稿纸页（he_new_2..5）严格过滤后继续训练
+
+- 提取：`scripts/extract_he_yolo.py` —— 网格线用 (起点, 间距) 网格搜索拟合 21 线；只用 YOLO 框裁剪；标签取行序列缓存 `data/row_seq_ocr`；**不用网格直接裁字**。
+- 过滤（`is_messy/blurry` 全部丢弃）：ink_frac ∉ [0.045,0.30]、bbox 过小/过扁、贴边、连通域 >6 或主连通域 <40%、Laplacian 方差 <120（模糊）、对比度低、与印刷内容字形相关性 <0.20（裁错/半字）。
+- 结果：4 页候选 224、保留 **211 对**（另 297 对网格直裁版本因错位已弃用；`data/he_chars_clean` 作废），合并 `data/chars_mix_dataset`（train 454：汉字 264 + 英数 190；test 62）。
+- 续训：从 `inkplot_chars_v4/global_step_1500` 再训 1500 步（lr $3\times10^{-6}$）→ `outputs/inkplot_chars_v5/global_step_1500`；抽查 `data/chars_v5_eval_1500/grid.jpg`（度 分 杯 能 用 取 精 离 可读）。
+- 文段：`data/passage_demo/` 已用 v5 权重重生成；公式仍为 LaTeX mathtext。
+
 ## 坐标与物理约束
 
 - 热床原点在前左，X 向右、Y 向后；工具头目标 $\mathbf{t}=\mathbf{p}_{\text{bed}}-\mathbf{o}_{\text{pen}}$（笔尖偏移 $\mathbf{o}_{\text{pen}}$ 前置时为负 Y）。

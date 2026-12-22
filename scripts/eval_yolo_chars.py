@@ -36,7 +36,8 @@ def main() -> None:
     cjk = [it for it in test if it["kind"] == "char_cjk"]; lat = [it for it in test if it["kind"] == "char_latin"]
     rng = random.Random(7)
     picks = rng.sample(cjk, min(args.n_cjk, len(cjk))) + rng.sample(lat, min(args.n_latin, len(lat)))
-    style = ds / "train/TargetImage/writer0/writer0+zh_005.jpg"
+    add = sorted((ds / "test/TargetImage/writer0").glob("*.jpg"))[:1]
+    style = ds / "train/TargetImage/writer0/writer0+zh_005.jpg" if (ds / "train/TargetImage/writer0/writer0+zh_005.jpg").exists() else (add[0] if add else sorted((ds / "test/TargetImage/writer0").glob("*.jpg"))[0])
     gen = Diffuser(Path(ROOT / "research/FontDiffuser"), Path(args.ckpt), style, steps=args.steps, guidance=7.5, variants=1, extra_styles=[])
     tf = T.Compose([T.Resize((96, 96), interpolation=T.InterpolationMode.BILINEAR), T.ToTensor(), T.Normalize([0.5] * 3, [0.5] * 3)])
     rows = []
