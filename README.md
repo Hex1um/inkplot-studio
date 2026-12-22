@@ -102,7 +102,7 @@ GLM-4.1V-Thinking-Flash ──► 逐行文字标签（可人工校对）
 ## 相关研究笔记
 
 - `docs/PANACHE_STUDY.md`：Panache（手写渲染/纸样/MCP）
-- `docs/FONTDIFFUSER_STUDY.md`：FontDiffuser（AAAI 2024，字形内容图 + 风格参考图 → 单字字形；96×96 像素空间扩散，MCA + StyleRSI + SCR；仅非商业研究许可）
+- `docs/FONTDIFFUSER_STUDY.md`：FontDiffuser（AAAI 2024，字形内容图 + 风格参考图 → 单字字形；96×96 像素空间扩散，MCA + StyleRSI + SCR；仅非商业研究许可）。已下载权重并实测：8 GB 显存可跑，约 1.3 s/字，真实手写参考 10 字中 9 字可读；外部调用见 `runtime/fontdiffuser_runner.py`（不随仓库分发其代码与权重）
 - `docs/MODELS.md` / `docs/TRAINING_PLAYBOOK.md`：扩散模型选型与训练路线
 - `docs/GLYPH_PIPELINE.md` / `docs/HARDWARE_LOOP.md`：字形链路与硬件闭环方案
 

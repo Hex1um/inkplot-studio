@@ -139,3 +139,34 @@ data_root/
 - `research/FontDiffuser/README.md`、`requirements.txt`、`configs/fontdiffuser.py`
 - `src/model.py`、`src/build.py`、`src/criterion.py`、`src/modules/{unet.py,unet_blocks.py,attention.py,content_encoder.py,style_encoder.py,scr.py,scr_modules.py}`
 - `train.py`、`sample.py`、`dataset/font_dataset.py`、`scripts/train_phase_1.sh`、`train_phase_2.sh`、`sample_content_character.sh`
+
+## 10. 下载与实测记录（2026-12-22，本项目仅非商业研究）
+
+### 权重获取（无需 Google Drive / 百度网盘）
+官方 Hugging Face Space `yeungchenwa/FontDiffuser-Gradio` 内含全部推理权重，已下载到 `research/FontDiffuser/ckpt/`：
+
+| 文件 | 大小 | 说明 |
+|---|---|---|
+| `unet.pth` | 300.5 MiB | 主去噪 UNet |
+| `style_encoder.pth` | 78.6 MiB | 风格编码器 |
+| `content_encoder.pth` | 4.6 MiB | 内容编码器 |
+
+（SCR 的 `scr_210000.pth` 不在 HF Space 里，仅 Phase 2 需要；推理与 Phase 1 不需要。）
+
+### 环境与兼容性
+- 当前环境：Python 3.13 + torch 2.7.1+cu128 + diffusers 0.43.0 + torchvision 0.22.1；额外安装 `pygame fonttools info-nce-pytorch kornia pyyaml` 后，**`sample.py` 可直接运行**（只需忽略 diffusers 的 FutureWarning；无需降级到 Python 3.9 / diffusers 0.22）。
+- RTX 5070 Laptop 8 GB 可正常加载并推理（约 402 MB 权重，无 OOM）；首次加载约 8–10 s，之后 96×96、20–25 步 DPM-Solver++ **约 1.3 s/字**。
+
+### 实测结果
+
+| 测试 | 输入 | 结果 |
+|---|---|---|
+| 官方样例 | 内容「釀」+ 书法风格参考「媚」 | 成功：生成书法体「釀」，见 `docs/assets/fontdiffuser_official_example.jpg`（左：内容，中：风格，右：生成；图源官方示例，非商业研究引用） |
+| 真实手写风格参考 | 内容「智」（宋体渲染）+ 1 张真实手写「知」字块 | 生成手写感「智」，笔画粗细/连笔/结构都明显跟随参考，远好于 Glyph2Hand v1（局部样图 `research/FontDiffuser/outputs/handwriting_test/out_with_cs.jpg`，不随仓库分发） |
+| 10 字批量 | 内容「智能感知是人工智能的入口」+ 同一张手写参考，25 步，含加载共 16.1 s | 9/10 字可读且风格统一；**「入」被生成为「人」**（1 字结构错误）。拼图见本地 `research/FontDiffuser/outputs/batch/strip.jpg`（上排内容字形、下排生成手写；不随仓库分发） |
+
+### 结论与下一步
+- FontDiffuser 在「字形图 → 手写单字」上**立即可用**，生成速度与显存都适合本机 8 GB；预训练权重可直接拿来做少样本风格迁移演示。
+- 现有限制：① 单字级生成，整页仍需逐字生成 + 排版（可复用 `core/glyph_engine` 的排版层）；② 偶发结构错字（10 字 1 错），需用 OCR/人工抽检；③ 参考图若带格线残影会被学进去，必须用干净字块；④ 预训练模型是「多字体风格生成」，要真正稳定复刻某个写作者仍需按其数据格式做 Phase 1 微调（单风格、不启用 SCR）。
+- 工程落点：新增 `runtime/fontdiffuser_runner.py`（外部调用，不把其代码/权重纳入本 MIT 仓库）；后续在 `core/glyph_engine.py` 增加 `fontdiffuser` 后端与创作台选项，仅用于非商业研究场景并保留许可提示。
+
