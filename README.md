@@ -177,6 +177,13 @@ $$
   3. 从 `inkplot_chars_v5/global_step_1500` 再训 800 步（lr $3\times10^{-6}$）→ `outputs/inkplot_chars_v6/global_step_800`。
 - 结果：`data/passage_demo/`、`data/passage_long/` 用 v6 重生成，抽查无格线痕迹；字迹仅余模型自身误写问题。
 
+### 2026-12-22 追加 4：白纸手写页（zh_new_1）入库续训 → chars_v7
+
+- 该页无格线；YOLO26-Text 检出 57 框，其中单字框 50 个（多字框不拆）。
+- 标签：GLM 单字识别 + 人工逐格校对（修正 5 处：先/突/态/念/件，跳过 1 个双字框），50 → 质量过滤（模糊/碎片/形状不符丢弃 2）保留 **47 对**。
+- 合并进 `data/chars_mix_dataset`：共 523 项（train 479 / test 44）；从 `inkplot_chars_v6/global_step_800` 再训 800 步（lr $2.5\times10^{-6}$）→ `outputs/inkplot_chars_v7/global_step_800`。
+- `data/passage_demo/` 用 v7 重生成（增测「创新、协调、绿色、开放、共享」新字），无格线痕迹。
+
 ## 坐标与物理约束
 
 - 热床原点在前左，X 向右、Y 向后；工具头目标 $\mathbf{t}=\mathbf{p}_{\text{bed}}-\mathbf{o}_{\text{pen}}$（笔尖偏移 $\mathbf{o}_{\text{pen}}$ 前置时为负 Y）。
