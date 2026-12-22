@@ -112,6 +112,40 @@ def render_word_content(word: str, box: int = 88, font_path: str = r"C:\Windows\
     return cv2.cvtColor(np.clip(val, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
 
 
+def render_latex_content_96(expr: str, box: int = 88) -> np.ndarray | None:
+    """LaTeX 公式 → 印刷体(STIX)白底黑字 96×96 内容图（与 en_math_dataset_v2 训练内容图一致），供公式扩散模型使用。"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib as mpl
+    mpl.rcParams["mathtext.fontset"] = "stix"
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    try:
+        fig = Figure(figsize=(14, 3), dpi=200, facecolor="white")
+        canvas = FigureCanvasAgg(fig)
+        fig.text(0.005, 0.5, f"${expr}$", fontsize=42, color="black", va="center", ha="left")
+        canvas.draw()
+        w, h = canvas.get_width_height()
+        buf = np.frombuffer(canvas.buffer_rgba(), dtype=np.uint8).reshape(h, w, 4)[..., 0].astype(np.float32)
+        alpha = np.clip((255.0 - buf) / 255.0, 0, 1)
+        ys, xs = np.where(alpha > 0.06)
+        if len(xs) == 0:
+            return None
+        sub = alpha[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        hh, ww = sub.shape
+        scale = box / max(hh, ww)
+        nw, nh = max(1, int(round(ww * scale))), max(1, int(round(hh * scale)))
+        sub_r = cv2.resize(sub, (nw, nh), interpolation=cv2.INTER_AREA)
+        out = np.zeros((SIZE, SIZE), dtype=np.float32)
+        ox, oy = (SIZE - nw) // 2, (SIZE - nh) // 2
+        out[oy:oy + nh, ox:ox + nw] = sub_r
+        val = 255.0 - np.clip(out, 0, 1) * 225.0
+        return cv2.cvtColor(np.clip(val, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
+    except Exception as exc:  # noqa: BLE001
+        print("[latex-content] fail", expr, exc)
+        return None
+
+
 # ---------------- LaTeX (matplotlib mathtext) ----------------
 _MPL_READY = False
 
@@ -275,6 +309,35 @@ class Diffuser:
         return alpha
 
 
+    def image_alpha(self, content_bgr: np.ndarray, key: str, variant: int = 0) -> np.ndarray | None:
+        """通用：给定 96×96 白底黑字内容图，用本模型生成 96×96 手写 alpha（英文单字/公式共用）。"""
+        variant = int(variant) % max(1, self.variants)
+        ck = ("img", key, variant)
+        if ck in self.cache:
+            return self.cache[ck]
+        torch = self.torch
+        pil = Image.fromarray(cv2.cvtColor(content_bgr, cv2.COLOR_BGR2RGB))
+        ct = self.tf(pil)[None].to(self.device)
+        style_t = self.style_tensors[variant % len(self.style_tensors)]
+        torch.manual_seed(self.seed + sum(ord(c) for c in key) + variant * 7919)
+        with torch.no_grad():
+            images = self.pipe.generate(content_images=ct, style_images=style_t, batch_size=1, order=self.ns.order,
+                                        num_inference_step=self.steps,
+                                        content_encoder_downsample_size=self.ns.content_encoder_downsample_size,
+                                        t_start=self.ns.t_start, t_end=self.ns.t_end, dm_size=self.ns.content_image_size,
+                                        algorithm_type=self.ns.algorithm_type, skip_type=self.ns.skip_type, method=self.ns.method,
+                                        correcting_x0_fn=self.ns.correcting_x0_fn)
+        arr = np.array(images[0].resize((SIZE, SIZE)).convert("L")).astype(np.float32)
+        alpha = np.clip((255.0 - arr) / 205.0, 0.0, 1.0) ** 0.80
+        alpha[alpha < 0.03] = 0.0
+        frac = float((alpha > 0.3).mean())
+        self.logs[f"{key}#{variant}"] = {"ink_frac": round(frac, 4), "engine": "en_math_v2"}
+        if frac < 0.004:
+            self.cache[ck] = None; return None
+        self.cache[ck] = alpha
+        return alpha
+
+
 def ttf_alpha(ch: str, px: int, font_path: str) -> np.ndarray:
     font = ImageFont.truetype(font_path, max(10, px))
     bb = font.getbbox(ch)
@@ -309,28 +372,8 @@ def _trim_alpha(a: np.ndarray) -> np.ndarray | None:
 
 
 def _flush_buf(buf: str, font_px: float, toks: list[dict], gen_en) -> None:
-    """普通文本切成：英文单词（走英文扩散模型）或单个字符。"""
-    i = 0
-    while i < len(buf):
-        m = re.match(r"[A-Za-z]{2,}", buf[i:])
-        if m:
-            word = m.group(0)
-            a = None
-            if gen_en is not None:
-                raw = gen_en.word_alpha(word, 0)
-                a = _trim_alpha(raw) if raw is not None else None
-            if a is not None:
-                th = font_px * 1.06
-                scale = th / a.shape[0]
-                w = a.shape[1] * scale + font_px * 0.14
-                toks.append({"type": "word", "text": word, "alpha0": a, "h": th, "w": w})
-                i += len(word); continue
-            for c in word:
-                toks.append({"type": "char", "ch": c, "w": char_advance(c, font_px)})
-            i += len(word); continue
-        c = buf[i]
+    for c in buf:
         toks.append({"type": "char", "ch": c, "w": char_advance(c, font_px)})
-        i += 1
 
 
 def tokenize_paragraph(para: str, font_px: float, gen_en=None) -> list[dict]:
@@ -438,13 +481,38 @@ def compose(text: str, gen: Diffuser, paper_w_mm: float = 200.0, paper_h_mm: flo
                 x += tw2 + font_px * 0.14; drawn += 1
                 continue
             if t["type"] == "latex":
+                expr = t["expr"]
+                occ_l = occurrences.get("latex:" + expr, 0); occurrences["latex:" + expr] = occ_l + 1
+                used_model = False
+                if gen_en is not None:
+                    cont = render_latex_content_96(expr)
+                    if cont is not None:
+                        raw = gen_en.image_alpha(cont, "latex:" + expr, occ_l % max(1, gen_en.variants))
+                        a_m = _trim_alpha(raw) if raw is not None else None
+                        if a_m is not None:
+                            # 公式高度≈1.75em；太宽时按可用宽度缩小
+                            th = font_px * 1.75
+                            sc = th / a_m.shape[0]
+                            nw, nh = max(1, int(round(a_m.shape[1] * sc))), max(1, int(round(th)))
+                            if nw > max_w * 0.5:
+                                sc2 = (max_w * 0.5) / max(1, nw)
+                                nw, nh = max(1, int(round(nw * sc2))), max(1, int(round(nh * sc2)))
+                            a_r = cv2.resize(a_m, (nw, nh), interpolation=cv2.INTER_AREA)
+                            a_r = np.clip(a_r * 1.30, 0.0, 1.0)
+                            tx = int(round(x + font_px * 0.1)); ty = int(round(y - nh * 0.97 + rng.normal(0, font_px * 0.02)))
+                            paste_alpha(page, a_r, tx, ty)
+                            meta.append({"type": "latex", "expr": expr, "engine": "en_math_v2", "variant": occ_l % max(1, gen_en.variants)})
+                            x += nw + font_px * 0.32; drawn += 1
+                            used_model = True
+                if used_model:
+                    continue
                 a = t["alpha"]; th, tw = a.shape
                 if abs(rot := float(rng.normal(0, 0.9))) > 0.15:
                     M = cv2.getRotationMatrix2D((tw / 2, th / 2), rot, 1.0)
                     a = cv2.warpAffine(a, M, (tw, th), flags=cv2.INTER_LINEAR, borderValue=0)
                 tx = int(round(x + font_px * 0.08)); ty = int(round(y - font_px * 1.08 + rng.normal(0, font_px * 0.02)))
                 paste_alpha(page, a, tx, ty)
-                meta.append({"type": "latex", "expr": t["expr"], "engine": "latex_mathtext"})
+                meta.append({"type": "latex", "expr": expr, "engine": "latex_mathtext"})
                 x += t["w"]; drawn += 1
                 continue
             ch = t["ch"]; adv = t["w"]
@@ -452,24 +520,54 @@ def compose(text: str, gen: Diffuser, paper_w_mm: float = 200.0, paper_h_mm: flo
                 x += adv; continue
             occ = occurrences.get(ch, 0); occurrences[ch] = occ + 1
             variant_used = -1; tile = None; engine = None
-            if use_model and CJK_RE.match(ch):
-                nvar = max(1, int(getattr(gen, "variants", variants)))
+            is_cjk = bool(CJK_RE.match(ch))
+            is_latin = (not is_cjk) and bool(re.match(r"[A-Za-z0-9]", ch))
+            if use_model and (is_cjk or is_latin):
+                tgen = gen
+                nvar = max(1, int(getattr(tgen, "variants", variants)))
                 variant_used = occ % nvar
-                a = gen.glyph_alpha(ch, variant_used)
+                a = tgen.glyph_alpha(ch, variant_used)
                 if a is None and variant_used != 0:
-                    variant_used = 0; a = gen.glyph_alpha(ch, 0)
+                    variant_used = 0; a = tgen.glyph_alpha(ch, 0)
                 if a is not None:
-                    sc = 1.12 * (1.0 + float(rng.normal(0, 0.03 if occ == 0 else 0.07)))
-                    target = int(round(font_px * sc))
-                    a_big = cv2.resize(a, (target, target), interpolation=cv2.INTER_AREA)
-                    a_big = np.clip(a_big * 1.30, 0.0, 1.0)
-                    rot = float(rng.normal(0, 1.6 if occ == 0 else 4.2))
-                    shear = float(rng.normal(0, 0.03 if occ == 0 else 0.085))
-                    M = cv2.getRotationMatrix2D((target / 2, target / 2), rot, 1.0)
-                    M[0, 1] += shear
-                    M[1, 0] -= shear * 0.45
-                    a_big = cv2.warpAffine(a_big, M, (target, target), flags=cv2.INTER_LINEAR, borderValue=0)
-                    tile = a_big; engine = "fontdiffuser"
+                    if is_cjk:
+                        sc = 1.12 * (1.0 + float(rng.normal(0, 0.03 if occ == 0 else 0.07)))
+                        target = int(round(font_px * sc))
+                        a_big = cv2.resize(a, (target, target), interpolation=cv2.INTER_AREA)
+                        a_big = np.clip(a_big * 1.30, 0.0, 1.0)
+                        rot = float(rng.normal(0, 1.6 if occ == 0 else 4.2))
+                        shear = float(rng.normal(0, 0.03 if occ == 0 else 0.085))
+                        M = cv2.getRotationMatrix2D((target / 2, target / 2), rot, 1.0)
+                        M[0, 1] += shear; M[1, 0] -= shear * 0.45
+                        a_big = cv2.warpAffine(a_big, M, (target, target), flags=cv2.INTER_LINEAR, borderValue=0)
+                        tile = a_big; engine = "fontdiffuser_v3"
+                    else:
+                        # 英文/数字：模型输出 96×96 字母 → 裁 bbox → 按字号缩放，比例间距
+                        a_trim = _trim_alpha(a)
+                        if a_trim is not None:
+                            th = font_px * 0.98 * (1.0 + float(rng.normal(0, 0.04 if occ == 0 else 0.07)))
+                            sc = th / a_trim.shape[0]
+                            nw, nh = max(1, int(round(a_trim.shape[1] * sc))), max(1, int(round(th)))
+                            a_r = cv2.resize(a_trim, (nw, nh), interpolation=cv2.INTER_AREA)
+                            a_r = np.clip(a_r * 1.35, 0.0, 1.0)
+                            rot = float(rng.normal(0, 2.0 if occ == 0 else 4.5))
+                            if abs(rot) > 0.15:
+                                pad = int(max(nw, nh) * 0.18) + 2
+                                a_p = cv2.copyMakeBorder(a_r, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
+                                M = cv2.getRotationMatrix2D((a_p.shape[1] / 2, a_p.shape[0] / 2), rot, 1.0)
+                                a_r = cv2.warpAffine(a_p, M, (a_p.shape[1], a_p.shape[0]), flags=cv2.INTER_LINEAR, borderValue=0)
+                                ys2, xs2 = np.where(a_r > 0.08)
+                                if len(xs2):
+                                    a_r = a_r[ys2.min():ys2.max() + 1, xs2.min():xs2.max() + 1]
+                            tile = a_r; engine = "fontdiffuser_v3"
+                            # 英文用比例宽度：粘贴位置/前进量单独处理
+                            th2, tw2 = tile.shape
+                            wob = font_px * 0.02 * np.sin((x / px_per_mm) / 6.0 + phase)
+                            ty = int(round(y - th2 * 0.86 + wob + rng.normal(0, font_px * (0.012 if occ == 0 else 0.03))))
+                            paste_alpha(page, tile, int(round(x + (adv - tw2) / 2.0)), ty)
+                            meta.append({"type": "char", "char": ch, "engine": engine, "variant": variant_used, "occurrence": occ, "adv_mm": round(adv / px_per_mm, 2)})
+                            x += adv; drawn += 1
+                            continue
             if tile is None:
                 if CJK_RE.match(ch):
                     fpath = r"C:\Windows\Fonts\simkai.ttf" if ch in PUNCT else FALLBACK_HAND_FONT
@@ -549,19 +647,32 @@ def main() -> None:
     if args.style_extra:
         extra = [Path(x) for x in args.style_extra]
     else:
-        base = ROOT / "data" / "char_pairs_clean" / "images"
-        extra = [base / f"{sid}.png" for sid in DEFAULT_EXTRA_STYLES if (base / f"{sid}.png").exists()]
+        extra = []
+        for ds in ("train", "test"):
+            d = ROOT / "data" / "yolo_chars_dataset" / ds / "TargetImage" / "writer0"
+            for sid in ("zh_005", "zh_015", "en_001", "en_004", "en_007", "en_010", "zh_030", "zh_040"):
+                pth = d / f"writer0+{sid}.jpg"
+                if pth.exists() and pth not in extra:
+                    extra.append(pth)
     t0 = time.time()
     gen = None; gen_en = None
     if not args.no_model:
         gen = Diffuser(repo, ckpt, Path(args.style), device=args.device, steps=args.steps, guidance=args.guidance,
                        seed=args.seed, variants=args.variants, extra_styles=extra)
         if args.en_ckpt:
-            en_dir = ROOT / "data" / "en_math_dataset" / "train" / "TargetImage" / "writer0"
-            en_styles = [en_dir / "writer0+w_012.jpg", en_dir / "writer0+w_030.jpg"]
-            en_styles = [x for x in en_styles if x.exists()] or [Path(args.style)]
-            gen_en = Diffuser(repo, Path(args.en_ckpt), en_styles[0], device=args.device, steps=args.steps, guidance=args.guidance,
-                              seed=args.seed + 17, variants=max(1, min(args.variants, len(en_styles))), extra_styles=en_styles[1:])
+            en_ckpt = Path(args.en_ckpt)
+            if not en_ckpt.is_absolute():
+                en_ckpt = ROOT / en_ckpt
+            fstyles = []
+            for ds in ("train", "test"):
+                d = ROOT / "data" / "yolo_formula_dataset" / ds / "TargetImage" / "writer0"
+                for key in ("fm_09", "fm_10", "fm_12", "fm_16", "fm_13", "fm_14"):
+                    pth = d / f"writer0+{key}.jpg"
+                    if pth.exists() and pth not in fstyles:
+                        fstyles.append(pth)
+            fstyles = fstyles or [Path(args.style)]
+            gen_en = Diffuser(repo, en_ckpt, fstyles[0], device=args.device, steps=args.steps, guidance=args.guidance,
+                              seed=args.seed + 17, variants=max(1, min(args.variants, len(fstyles))), extra_styles=fstyles[1:])
     try:
         res = compose(text, gen, paper_w_mm=args.paper_w, paper_h_mm=args.paper_h, dpi=args.dpi,
                       font_mm=args.font_mm, seed=args.seed, use_model=not args.no_model, variants=args.variants, gen_en=gen_en)
