@@ -85,7 +85,8 @@ python app.py                   # http://127.0.0.1:8765
 | 构建 FontDiffuser 数据集 | `python scripts/build_fontdiffuser_dataset.py --pairs data/char_pairs_clean --out data/fontdiffuser_dataset --style writer0` |
 | Phase 1 单风格微调 | 在 `research/FontDiffuser/` 运行 `python train.py --data_root <数据集> --init_ckpt_dir ckpt --output_dir outputs/inkplot_fd_v1 --train_batch_size 4 --max_train_steps 12000 --ckpt_interval 500 --learning_rate 1e-5 --lr_scheduler constant --lr_warmup_steps 200 --mixed_precision fp16 ...`（完整参数见 `runtime/fontdiffuser_phase1/`） |
 | 测试集抽查 | `python scripts/eval_fontdiffuser.py --ckpt <绝对路径>/global_step_3000 --style data/char_pairs_clean/images/g0101.png --out data/fd_eval_3000` |
-| 写一段文段（红→紫压力色） | `python runtime/passage_writer.py --ckpt <绝对路径>/global_step_3000 --style data/char_pairs_clean/images/g0101.png --variants 3 --font-mm 7.0 --paper-w 200 --paper-h 128 --text "..." --out data/passage_demo` |
+| 写一段文段（红→紫压力色，LaTeX 公式） | `python runtime/passage_writer.py --ckpt <绝对路径>/global_step_1000 --style data/char_pairs_clean/images/g0101.png --variants 3 --font-mm 7.0 --paper-w 200 --paper-h 128 --dpi 300 --text "文字……\n公式：$E = mc^2$，$\int x^2\,dx = \frac{1}{3}$" --out data/passage_demo` |
+| 构建并训练英文/公式模型 | `python scripts/build_en_math_pairs.py`；`python scripts/eval_en_math.py --ckpt <绝对路径>/outputs/inkplot_en_math/global_step_600 --out data/en_math_eval_600` |
 | 生成英文/数学采集表 | `python scripts/make_math_sheet.py` → `data/training_material/english_math_sheet.png` |
 
 ## 落笔深浅（红→紫）与真实笔宽
@@ -108,13 +109,19 @@ $$
 
 ## 防重复：同一个字多次出现时形态不同
 
-字 $c$ 的第 $k$ 次出现取变体序号 $v=k\bmod K$（默认 $K=3$），扩散种子：
+字 $c$ 的第 $k$ 次出现取变体序号 $v=k\bmod K$（默认 $K=3$），每个变体使用**不同的真实字风格参考图**（默认从 `data/char_pairs_clean/images` 取 `g0101,g0103,g0106,g0110,g0117,g0120` 六张）和不同扩散种子：
 
 $$
-s_{c,v}=s_0+\bigl(\operatorname{ord}(c)\bmod 9973\bigr)+7919\,v
+s_{c,v}=s_0+\bigl(\operatorname{ord}(c)\bmod 9973\bigr)+7919\,v,\qquad \text{style}_{c,v}=\text{ref}[v\bmod 6]
 $$
 
-重复出现（$k>0$）时额外叠加逐次独立抖动：旋转 $\theta\sim\mathcal N(0,3.6^\circ)$、错切 $\gamma\sim\mathcal N(0,0.07)$、缩放 $\sigma\sim\mathcal N(0,0.065)$、基线起伏 $\sim\mathcal N(0,0.012\,\text{em})$。英文/公式回退字形同样叠加随机旋转，避免整段出现复制粘贴感。
+重复出现（$k>0$）时再叠加逐次独立抖动：旋转 $\theta\sim\mathcal N(0,3.6^\circ)$、错切 $\gamma\sim\mathcal N(0,0.07)$、缩放 $\sigma\sim\mathcal N(0,0.065)$、基线起伏 $\sim\mathcal N(0,0.035\,\text{em})$。英文回退字形与 LaTeX 公式同样叠加随机旋转。
+
+## 细笔画与截断修复
+
+- 墨迹 alpha 改为 $(255-g)/205$ 的 $0.8$ 次幂（gamma 提亮浅灰细横），清零阈值由 0.10 降到 0.03；
+- 排版时对 alpha 乘 1.30 增厚细笔画，避免缩放后细横低于阈值出现「截断/横空」；
+- 文段按 300 dpi 生成（7 mm 字 ≈ 83 px，接近 96×96 原生分辨率），避免 200 dpi 下笔画被重采样打断。
 
 ## 页面与模块
 
@@ -130,11 +137,14 @@ $$
 
 ## 生成链路现状（2026-12-22）
 
-1. **数据**：手写采集表（6 行 × 20 格）切格 + 已知标签 → 严格质检保留 **116 对 / 116 字**（train 104 / test 12，`data/char_pairs_clean`）。格线残片、贴边裁切、碎连通域样本全部丢弃；旧 5 页稿纸因 OCR 标签错位/不确定，仅保留脚本、不混入本轮训练。
-2. **模型**：FontDiffuser Phase 1 从官方 `ckpt/` 初始化，单风格微调至 `global_step_3000`（batch 4、fp16、lr $10^{-5}$、constant）。测试集 12 个未见字抽查：可读且风格统一，容忍平移 IoU 从 500 步 0.285 → 3000 步 0.339。
-3. **文段演示**（`data/passage_demo/`，200×128 mm @200 dpi）：中文 27 字走微调模型、标点回退楷体、英文/数字走 Comic Sans 手写体、希腊字母/数学符号走 Cambria Italic；示例文本含 $E=mc^2$、$\int x^2\,\mathrm{d}x=\tfrac13$、$\alpha+\beta=\gamma$。
-4. **OCR 入库**：`ocr_yolo_paddle.py` 用 YOLO26-Text 出框、PaddleOCR PP-OCRv6 识别。实测孤立手写单字识别置信度低，因此单字只收高置信框，词组/公式进 `words.jsonl`；孤立字标签由采集表顺序或人工校对提供。
-5. **英文/数学公式**：内容图字体按字符选择（宋体 / Cambria / Segoe UI Symbol / Arial），模型可对任意字形条件生成；当前英文/公式用回退字体渲染，待回收 `english_math_sheet.png`（117 格：A–Z、a–z、0–9、数学符号、12 条公式）后重训即可切换为个人手写模型输出。
+1. **汉字数据**：采集表 116 对 / 116 字（train 104 / test 12，`data/char_pairs_clean`），格线残片/贴边/碎连通域一律丢弃。
+2. **汉字模型**：FontDiffuser Phase 1 单风格微调 → `outputs/inkplot_fd_v1/global_step_3000`（测试集 IoU 0.339）→ 从 3000 步续训至 `outputs/inkplot_fd_v2/global_step_1000`（累计 4000 步，lr $5\times10^{-6}$）。
+3. **文段演示**（`data/passage_demo/`，200×128 mm @300 dpi）：中文 27 字走 `inkplot_fd_v2/global_step_1000`，标点/英文/数字走回退字体，公式用 LaTeX 行内语法 `$...$`（matplotlib mathtext，正体 Comic、斜体 Cambria Italic），压力色红→紫。
+4. **英文/公式扩散模型**：`scripts/build_en_math_pairs.py` 从 p2 人工核对 17 个英文单词框 + p5 转正后 3 条公式行构建 `data/en_math_dataset`（train 17 / test 3，letterbox 96×96，内容图=印刷体单词/LaTeX 公式，目标图=手写裁剪）；从官方 `ckpt/` 微调 600 步 → `outputs/inkplot_en_math/global_step_600`。
+   - 抽查结果：英文 test 词 `liberal / tuck / snapshot` 生成可读且带写作者笔意；但对**未见过的词**泛化差（17 词数据量不足），公式 3 条样本训练出的输出不可读（欠拟合）。
+   - 因此文段里的英文/公式暂不接该模型（避免乱码），等回收 `data/training_material/english_math_sheet.png`（117 格：A–Z、a–z、0–9、数学符号、12 条 LaTeX 公式）后用同一脚本重建数据集重训。重建命令：
+     `python scripts/build_en_math_pairs.py` 可换成读取采集表；训练命令同汉字（`--data_root data/en_math_dataset --init_ckpt_dir ckpt --output_dir outputs/inkplot_en_math`）。
+5. **OCR 入库**：`ocr_yolo_paddle.py`（YOLO26-Text 出框 + PaddleOCR PP-OCRv6 识别）。实测孤立手写单字与潦草笔记的识别置信度低（p2–p7 的 142 个词框大量乱码），仅单字高置信框可用；笔记页数据改为人工核对。
 
 ## 坐标与物理约束
 
