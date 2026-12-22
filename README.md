@@ -99,6 +99,13 @@ GLM-4.1V-Thinking-Flash ──► 逐行文字标签（可人工校对）
 - 真实照片、标签、训练产物只写本机 `data/`；对外分享前请清空 `data/` 或只提交 `templates/`。
 - 第三方模型（GLM 识图）会把样本图片发送给对应 API，敏感手写内容请先脱敏或改用本地模型。
 
+## 相关研究笔记
+
+- `docs/PANACHE_STUDY.md`：Panache（手写渲染/纸样/MCP）
+- `docs/FONTDIFFUSER_STUDY.md`：FontDiffuser（AAAI 2024，字形内容图 + 风格参考图 → 单字字形；96×96 像素空间扩散，MCA + StyleRSI + SCR；仅非商业研究许可）
+- `docs/MODELS.md` / `docs/TRAINING_PLAYBOOK.md`：扩散模型选型与训练路线
+- `docs/GLYPH_PIPELINE.md` / `docs/HARDWARE_LOOP.md`：字形链路与硬件闭环方案
+
 ## 目录
 
 ```

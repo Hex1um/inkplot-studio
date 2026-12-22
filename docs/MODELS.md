@@ -25,7 +25,7 @@
 | **DiffusionPen 社区 fork** | 2026 活跃 | `ahgamut/DiffusionPen` 支持 IAM/CVL/CSAFE 多数据集 memmap、`torch.compile` 等；仍是英文单词级 | 改中文数据集可参考其数据加载工程 |
 | **FontDiffuser / ALD-Font** | AAAI 2024 / 2026 | 96×96 字体扩散、1-shot；ALD-Font 用 PEFT 只更新风格相关模块 | 低显存验证「few-shot 不背参考图内容」思路可借鉴；不是手写 |
 
-完整可执行步骤、数据格式、显存参数和许可证提醒见 **`docs/TRAINING_PLAYBOOK.md`**。
+完整可执行步骤、数据格式、显存参数和许可证提醒见 **`docs/TRAINING_PLAYBOOK.md`**；FontDiffuser 的架构与接入评估见 **`docs/FONTDIFFUSER_STUDY.md`**（仅非商业研究许可，不建议直接搬进 MIT 仓库）。
 
 ### 数据集许可
 - **CASIA-HWDB / OLHWDB**：学术研究免费（2020 起下载无需申请表），**商业使用需付费授权**；DiffBrush/One-DM 的中文实验均基于它。
