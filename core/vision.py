@@ -1,7 +1,7 @@
 """GLM 视觉模型接入（智谱开放平台 OpenAI 兼容接口）。
 
 用于给上传的笔迹样本自动转录文字标签，供扩散模型微调数据集导出使用。
-模型：GLM-4.1V-Thinking-Flash（主），GLM-4V-Flash（降级）。
+模型：GLM-4V-Flash（主，快且直接），GLM-4.1V-Thinking-Flash（主模型不可用时降级）。
 密钥只从环境变量 / .env 读取，任何接口都不回传密钥原文。
 """
 from __future__ import annotations
@@ -20,8 +20,8 @@ from PIL import Image
 from . import db
 
 API_BASE = os.environ.get("GLM_API_BASE", "https://open.bigmodel.cn/api/paas/v4").rstrip("/")
-PRIMARY_MODEL = os.environ.get("GLM_VISION_MODEL", "glm-4.1v-thinking-flash")
-FALLBACKS = [m.strip() for m in os.environ.get("GLM_VISION_FALLBACKS", "glm-4v-flash").split(",") if m.strip()]
+PRIMARY_MODEL = os.environ.get("GLM_VISION_MODEL", "glm-4v-flash")
+FALLBACKS = [m.strip() for m in os.environ.get("GLM_VISION_FALLBACKS", "glm-4.1v-thinking-flash").split(",") if m.strip()]
 
 OCR_PROMPT = (
     "请逐行转录图片中的手写文字，保留原有换行与标点，只输出转录结果本身；"
@@ -97,6 +97,7 @@ def clean_transcription(text: str) -> str:
     if m:
         text = m.group(1)
     text = re.sub(r"</?answer>", "", text, flags=re.I)
+    text = re.sub(r"<\|[^|>]*\|>", "", text)  # 去掉 <|begin_of_box|> 等特殊标记
     text = re.sub(r"^```[a-zA-Z]*\n?", "", text.strip())
     text = re.sub(r"\n?```$", "", text.strip())
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\u200b", "")
@@ -174,6 +175,13 @@ def _chat(model: str, prompt: str, data_url: str, max_tokens: int = 4096, timeou
     return raw, meta
 
 
+def _cap_tokens(model: str, max_tokens: int) -> int:
+    """GLM-4V-Flash 系列的 max_tokens 上限为 1024；Thinking-Flash 支持更大输出。"""
+    if model.lower().startswith("glm-4v"):
+        return max(1, min(int(max_tokens), 1024))
+    return max(1, int(max_tokens))
+
+
 def transcribe(image_bytes: bytes, prompt: str | None = None, max_tokens: int = 4096) -> dict:
     """识别手写图片文字。按模型队列依次尝试，全部失败时抛出 VisionError。"""
     data_url, _ = _prepare_image(image_bytes)
@@ -182,7 +190,7 @@ def transcribe(image_bytes: bytes, prompt: str | None = None, max_tokens: int = 
     for model in model_queue():
         for attempt in range(2):
             try:
-                raw, meta = _chat(model, prompt or OCR_PROMPT, data_url, max_tokens=max_tokens)
+                raw, meta = _chat(model, prompt or OCR_PROMPT, data_url, max_tokens=_cap_tokens(model, max_tokens))
                 text = clean_transcription(raw)
                 if not text:
                     raise VisionError("模型返回了空文本")

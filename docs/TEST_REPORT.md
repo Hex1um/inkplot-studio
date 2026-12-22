@@ -71,3 +71,10 @@ ALL API E2E CHECKS PASSED
 2. 真实 USB/IP 摄像头取帧未实测（无硬件）；合成相机路径已验证。
 3. 扩散模型（DiffBrush / One-DM / TGC-Diff）训练与推理未在本机执行：无权重、无旧版环境、显存 8 GB 不足。
 4. 自动识图的连笔/行书误识需要人工校对（已提供编辑标签入口）。
+
+## 6. 2026-12-22 追加：OCR 主模型切换与 FontDiffuser 数据
+
+- **OCR 主模型改为 `glm-4v-flash`**，不可用时按队列降级 `glm-4.1v-thinking-flash`：实测 520×150 测试图主模型 0.54 s 返回「见字如面 2026」；人为把主模型设为不存在时 1.32 s 降级成功；修复了 `glm-4v-flash` 的 `max_tokens ≤ 1024` 限制与 `<|begin_of_box|>` 标记清理。
+- **FontDiffuser Phase 1 单风格数据集**：`data/fontdiffuser_dataset/` 已生成（train 495 对 / 264 字，test 48 对 / 29 个未见字，单风格目录 `writer0`，128×128 JPG）；配套 `scripts/build_fontdiffuser_dataset.py`、`runtime/fontdiffuser_phase1/README.md`。
+- **Phase 1 单风格微调 smoke**：给本地 FontDiffuser 的 train.py 打 `--init_ckpt_dir` 补丁后，8 GB 单卡 batch 1 / fp16 跑通 3 步（18.4 s，4.3 s/it，loss 0.096→0.056，无 OOM）；产物只在 ckpt_interval 步保存。
+- **FontDiffuser 推理实测**：官方权重从 HF Space 下载（402 MB），当前环境可直接跑；官方样例成功，真实手写参考 10 字 9 字正确、约 1.3 s/字（详见 `docs/FONTDIFFUSER_STUDY.md` 第 10 节）。

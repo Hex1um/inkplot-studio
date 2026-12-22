@@ -21,8 +21,8 @@ python app.py
 
 ```
 ZHIPU_API_KEY=...
-GLM_VISION_MODEL=glm-4.1v-thinking-flash
-GLM_VISION_FALLBACKS=glm-4v-flash
+GLM_VISION_MODEL=glm-4v-flash
+GLM_VISION_FALLBACKS=glm-4.1v-thinking-flash
 GLM_API_BASE=https://open.bigmodel.cn/api/paas/v4
 ```
 
@@ -45,7 +45,7 @@ GLM_API_BASE=https://open.bigmodel.cn/api/paas/v4
 ```
 笔迹图片 ──► analyze_sample ──► 清洗稿 + 风格指标（倾斜/笔宽/墨色/抖动）
                                   │
-GLM-4.1V-Thinking-Flash ──► 逐行文字标签（可人工校对）
+GLM-4V-Flash（主；不可用时降级 4.1V-Thinking-Flash）──► 逐行文字标签（可人工校对）
                                   ▼
                          aggregate_style ──► 风格模型 vN + data/models/<id>/{manifest.json,labels.tsv,dataset/}
                                   ▼

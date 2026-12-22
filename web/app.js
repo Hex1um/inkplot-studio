@@ -1903,7 +1903,7 @@ async function renderModels() {
         </div>
         ${lastBox}
         <div class="row" style="margin-top:12px"><button class="btn btn-soft btn-sm" id="btnTestVision" type="button" onclick="App.testVision()">测试 GLM 识图连通性</button><a class="btn btn-ghost btn-sm" href="#/samples">去样本页上传并自动转写 →</a></div>
-        <p class="help" style="margin-top:9px">识别链路：上传样本 → 预处理 → 原图压缩到最长边 1600 px → 调用 GLM-4.1V-Thinking-Flash 逐行转录 → 自动清理思维链与 &lt;answer&gt; 包装 → 写入样本标签与 labels.tsv；限流或失败时自动降级到 glm-4v-flash。</p>
+        <p class="help" style="margin-top:9px">识别链路：上传样本 → 预处理 → 原图压缩到最长边 1600 px → 调用 GLM-4V-Flash 逐行转录（不可用时自动降级 GLM-4.1V-Thinking-Flash） → 自动清理思维链与 &lt;answer&gt; 包装 → 写入样本标签与 labels.tsv；限流或失败时自动降级到 glm-4v-flash。</p>
       </div>
     </div>
 

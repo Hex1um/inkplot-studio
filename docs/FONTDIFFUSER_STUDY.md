@@ -170,3 +170,14 @@ data_root/
 - 现有限制：① 单字级生成，整页仍需逐字生成 + 排版（可复用 `core/glyph_engine` 的排版层）；② 偶发结构错字（10 字 1 错），需用 OCR/人工抽检；③ 参考图若带格线残影会被学进去，必须用干净字块；④ 预训练模型是「多字体风格生成」，要真正稳定复刻某个写作者仍需按其数据格式做 Phase 1 微调（单风格、不启用 SCR）。
 - 工程落点：新增 `runtime/fontdiffuser_runner.py`（外部调用，不把其代码/权重纳入本 MIT 仓库）；后续在 `core/glyph_engine.py` 增加 `fontdiffuser` 后端与创作台选项，仅用于非商业研究场景并保留许可提示。
 
+## 11. Phase 1 单风格微调数据格式（2026-12-22）
+
+详细操作见 `runtime/fontdiffuser_phase1/README.md`；转换脚本 `scripts/build_fontdiffuser_dataset.py`。
+
+- **结构**（已生成到 `data/fontdiffuser_dataset/`）：
+  `train/ContentImage/<content_key>.jpg`（128×128 印刷体字形）+ `train/TargetImage/<style>/<style>+<content_key>.jpg`（128×128 真实手写单字）；`test/` 按字符切分。
+- **单风格**：`TargetImage` 下只有一个 `writer0/`；FontDiffuser 的 `FontDataset` 会从同一 style 目录随机抽另一张图作风格参考，单目录 ≥2 张即可，**不需要 Phase 2 / SCR 的多风格负样本**。
+- **规模**：当前 543 对 / 291 字 → train 495 对 / 264 字，test 48 对 / 29 个未见字符；`content_key` 用样本 id（`c0001`…），同字多次出现各自成键。
+- **预训练初始化**：官方 `train.py` 的 Phase 1 从零训练 44 万步；单风格微调需给 `configs/fontdiffuser.py` 加 `--init_ckpt_dir`、在 `train.py` 里加载 `unet.pth / style_encoder.pth / content_encoder.pth`（补丁代码见 README），之后用 lr 1e-5、常数调度、1–3 万步、batch 2 + 累积 4 + fp16（8 GB 保守值）微调；不启用 `--phase_2`。
+- **330 字表回收后**：切格生成同样的 `metadata.jsonl + images/` 后重跑 `python scripts/build_fontdiffuser_dataset.py` 即可替换数据集；同字写两遍更好。
+- **本机 smoke 已跑通**：8 GB 单卡 batch 1 / fp16 / 1 步累积，3 步共 18.4 s（约 4.3 s/it），loss 0.096→0.056，未 OOM；VGG16 感知权重需先下载就位（528 MB）。8 GB 全量 1–3 万步耗时过长，建议本机先跑 1500–3000 步小试验或租 24 GB 云卡。

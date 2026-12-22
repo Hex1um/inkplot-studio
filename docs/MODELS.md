@@ -49,7 +49,7 @@ data/models/<model_id>/
   dataset/001.png …  # 清洗后的白底墨迹图
 ```
 
-- 样本标签由 **GLM-4.1V-Thinking-Flash** 识图（降级 `glm-4v-flash`）自动转写，并做过「汉字间空格清理 / 被拆开的短英文数字拼接」；可在样本卡片上用铅笔按钮**人工校对**，校对后状态为 `manual`，批量识图不覆盖。
+- 样本标签由 **GLM-4V-Flash** 识图（不可用时降级 `glm-4.1v-thinking-flash`）自动转写，并做过「汉字间空格清理 / 被拆开的短英文数字拼接」；可在样本卡片上用铅笔按钮**人工校对**，校对后状态为 `manual`，批量识图不覆盖。
 - `manifest.json` 中的 `recommended.backend = diffbrush`。
 
 ## 4. 在外部机器上跑 DiffBrush / One-DM（手动步骤）

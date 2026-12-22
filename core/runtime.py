@@ -253,7 +253,7 @@ def export_training_manifest(model_id: str, profile: dict, style: dict, samples:
             "training_command_hint": "见 docs/MODELS.md「训练与微调」一节；先在 DiffBrush 仓库把 labels.tsv 转成其数据加载器格式。",
         },
         "notes": [
-            "图片为清洗后的白底墨迹图，标签由 GLM-4.1V-Thinking-Flash 识图或人工校对产生。",
+            "图片为清洗后的白底墨迹图，标签由 GLM-4V-Flash 识图（不可用时降级 GLM-4.1V-Thinking-Flash）或人工校对产生。",
             "若标签为空，请先在样本页点击「识图转写」补全标签。",
             "导出工具：InkPlot Studio 0.1.0",
         ],
