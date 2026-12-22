@@ -443,6 +443,30 @@ def paste_alpha(page: np.ndarray, tile: np.ndarray, x: int, y: int, opacity: flo
     page[y0:y1, x0:x1] = np.maximum(page[y0:y1, x0:x1], sub)
 
 
+LATIN_DESCENDERS = set("gpqy")
+LATIN_ASCENDERS = set("bdfhklti")
+
+
+def latin_metrics(ch: str, font_px: float) -> tuple[float, float]:
+    """英文小写字母的墨迹 bbox 总高度(px)与基线下方下沉量(em 系数)。
+
+    - x-height 字母 (a c e m n o r s u v w x z)：总高 ≈ 0.68em，底边齐基线；
+    - 上伸字母 (b d f h k l t i)：总高 ≈ 0.92em，底边齐基线；
+    - 下伸字母 (g p q y)：总高 ≈ 0.95em（x-height 0.70 + 下沉 0.25em），底边低于基线 0.25em；
+    - j：含点且下伸，总高 ≈ 1.10em，底边低于基线 0.26em；
+    - 大写/数字：总高 ≈ 0.95em，底边齐基线。
+    """
+    if ch == "j":
+        return font_px * 1.10, 0.26
+    if ch in LATIN_DESCENDERS:
+        return font_px * 0.95, 0.25
+    if ch in LATIN_ASCENDERS:
+        return font_px * 0.92, 0.0
+    if ch.islower():
+        return font_px * 0.68, 0.0
+    return font_px * 0.95, 0.0
+
+
 def compose(text: str, gen: Diffuser, paper_w_mm: float = 200.0, paper_h_mm: float = 128.0, dpi: int = 200,
             font_mm: float = 7.0, margin_mm: float = 12.0, line_spacing: float = 1.85,
             paragraph_gap: float = 0.6, seed: int = 1, use_model: bool = True, variants: int = 3, gen_en=None) -> dict:
@@ -565,8 +589,8 @@ def compose(text: str, gen: Diffuser, paper_w_mm: float = 200.0, paper_h_mm: flo
                         # 英文/数字：模型输出 96×96 字母 → 裁 bbox → 按字号缩放，比例间距
                         a_trim = _trim_alpha(a)
                         if a_trim is not None:
-                            hfact = 0.70 if ch.islower() else 0.95
-                            th = font_px * hfact * (1.0 + float(rng.normal(0, 0.04 if occ == 0 else 0.07)))
+                            th_base, desc = latin_metrics(ch, font_px)
+                            th = th_base * (1.0 + float(rng.normal(0, 0.04 if occ == 0 else 0.07)))
                             sc = th / a_trim.shape[0]
                             nw, nh = max(1, int(round(a_trim.shape[1] * sc))), max(1, int(round(th)))
                             a_r = cv2.resize(a_trim, (nw, nh), interpolation=cv2.INTER_AREA)
@@ -584,7 +608,7 @@ def compose(text: str, gen: Diffuser, paper_w_mm: float = 200.0, paper_h_mm: flo
                             # 英文用比例宽度；小写按 x-height 缩放并底边对齐基线
                             th2, tw2 = tile.shape
                             wob = font_px * 0.018 * np.sin((x / px_per_mm) / 6.0 + phase)
-                            baseline = y + 0.13 * font_px * 0.95
+                            baseline = y + 0.13 * font_px * 0.95 + desc * font_px
                             ty = int(round(baseline - th2 + wob + rng.normal(0, font_px * (0.012 if occ == 0 else 0.03))))
                             paste_alpha(page, tile, int(round(x + (adv - tw2) / 2.0)), ty)
                             meta.append({"type": "char", "char": ch, "engine": engine, "variant": variant_used, "occurrence": occ, "adv_mm": round(adv / px_per_mm, 2)})

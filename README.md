@@ -193,6 +193,17 @@ $$
   2. **小写 x-height 与基线对齐**：小写字母按 0.70em、大写/数字 0.95em 缩放并统一底边对齐基线（之前所有字母同高导致 HELLO 观感）。
 - 结果见 `data/passage_demo/`：`Hello 2026, stay curious!` 已能清晰读出大小写混排的手写英文；公式仍为 LaTeX mathtext。
 
+### 2026-12-22 追加 6：英文下伸字母基线修复
+
+- 问题：`y/g/p/q/j` 等下伸字母与普通小写字母同高同底，显得像大写或被压扁。
+- 修复（`runtime/passage_writer.py::latin_metrics`）：按字母类别设墨迹总高与基线关系（em 相对字号）：
+  - x-height 字母 `a c e m n o r s u v w x z`：总高 0.68em，底边齐基线；
+  - 上伸字母 `b d f h k l t i`：总高 0.92em，底边齐基线；
+  - 下伸字母 `g p q y`：总高 0.95em，底边低于基线 0.25em；
+  - `j`：总高 1.10em，底边低于基线 0.26em；
+  - 大写/数字：总高 0.95em，底边齐基线。
+- 验证：`data/eng_desc_check/`、`data/passage_demo/`（`Enjoy the journey, my good friend! / Hello 2026, stay curious!`），y/j/g 明显落到基线以下。
+
 ## 坐标与物理约束
 
 - 热床原点在前左，X 向右、Y 向后；工具头目标 $\mathbf{t}=\mathbf{p}_{\text{bed}}-\mathbf{o}_{\text{pen}}$（笔尖偏移 $\mathbf{o}_{\text{pen}}$ 前置时为负 Y）。
